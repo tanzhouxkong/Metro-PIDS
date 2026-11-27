@@ -263,11 +263,33 @@ npm run rebuild-mica
 - 通过 IPC 通信控制模糊效果的启用/禁用
 - 窗口背景色设置为 `#00000000`（完全透明）以显示模糊效果
 
+## TypeScript + Pinia
+
+渲染进程状态层已迁移到 Pinia + TypeScript，旧调用点通过 `useSettings()` / `useUIState()` /
+`usePidsState()` 兼容包装继续工作，无需改组件：
+
+- stores：`src/stores/{settings,ui,pids,displayRegistry}.ts`
+- 显示端框架：`src/display/registry.ts`、`displayEntry.ts`、`DisplayHost.vue`（`lang="ts"`）
+- 类型检查：`npm run typecheck`；测试：`npm run test:stores` / `test:types` / `test:registry`
+- 迁移约定与后续计划：`docs/typescript-pinia.md`
+
+## 显示端注册表（新增显示端）
+
+新增显示端不再需要修改多处代码：在 `displays/<id>/display.config.json` 描述显示端，
+运行 `npm run new:display -- <id>` 生成脚手架，再执行 `npm run registry:build` 即可。
+也可以直接在应用内“新建显示端”（模板：主显示器 / LCD 弧形 / 在线 URL），
+manifest 写入 userData，打包后无需重新构建。
+现有显示端已登记进注册表：display-1 已切换为 `component`（`selfManaged`），
+display-2/3 暂为 `legacy`，行为保持不变，可逐个迁移。
+
+- 契约与字段：`displays/shared/registry/README.md`
+- 脚手架 / 迁移 / 验收：`docs/display-registry.md`
+
 ## 技术栈
 
-- **Electron** - 跨平台桌面应用框架
+- **Electron 45** - 跨平台桌面应用框架（Chromium 146 / Node 24）
 - **electron-vite** - 基于 Vite 的 Electron 构建工具
-- **Vue 3** - 渐进式 JavaScript 框架
+- **Vue 3 + Pinia 4 + TypeScript 6** - 渲染进程框架与状态管理（渐进迁移，见 `docs/typescript-pinia.md`）
 - **Vite** - 下一代前端构建工具
 
 ## 许可证

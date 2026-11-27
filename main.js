@@ -195,6 +195,10 @@ const {
   findAudioByStationNameFromIndex
 } = require(path.join(__dirname, 'main', 'stationAudioMatch.js'));
 const { createAudioLogger } = require(path.join(__dirname, 'main', 'audioLogger.js'));
+// 显示端注册表：读取 displays/display-registry.json，缺失时回退到旧硬编码行为
+const displayRegistry = require(path.join(__dirname, 'main', 'displayRegistry.js'));
+// 用户显示端：<userData>/displays/<id>.json（打包后仍可在应用内新建/删除）
+const userDisplays = require(path.join(__dirname, 'main', 'userDisplays.js'));
 const audioLogger = createAudioLogger({
   getLogDir: () => ensureNtLogSubdir('renderer-audio'),
   getPointerPaths: () => {
@@ -1097,6 +1101,28 @@ function applyMicaThemeToWindow(win, themeMode) {
   if (typeof win.setLightTheme === 'function') win.setLightTheme();
 }
 
+// Electron 45 + mica-electron 1.5.18 使用 Electron 原生 backgroundMaterial 时，
+// 不再调用 DWM 的 MARGIN/FRAME 设置，导致无边框窗口丢失 Win11 阴影与圆角。
+// 这里显式补一次：setRoundedCorner + PARAMS.MARGIN（10,0）。
+function ensureMicaFrameChrome(win) {
+  if (process.platform !== 'win32' || !win || win.isDestroyed()) return;
+  try {
+    if (typeof win.setRoundedCorner === 'function') win.setRoundedCorner();
+  } catch (e) {
+    // ignore
+  }
+  try {
+    // mica-electron PARAMS.MARGIN === 10；legacy 路径会自动调用这些 frame 方法，
+    // Electron 45 的 native backgroundMaterial 路径不会，导致没有 DWM 阴影。
+    if (typeof win.executeDwm === 'function') win.executeDwm(10, 0);
+    if (typeof win.interceptMessage === 'function') win.interceptMessage();
+    if (typeof win.applyStyle === 'function') win.applyStyle();
+    if (typeof win.removeCaption === 'function') win.removeCaption();
+  } catch (e) {
+    // ignore
+  }
+}
+
 function applyNativeBlurStateToWindow(win, enable, themeMode = 'system') {
   if (!win || win.isDestroyed()) return;
 
@@ -1121,6 +1147,7 @@ function applyNativeBlurStateToWindow(win, enable, themeMode = 'system') {
     } else {
       console.log('[main] ⚠️ 非 Windows 11 平台，跳过 Acrylic / backgroundMaterial');
     }
+    ensureMicaFrameChrome(win);
     return;
   }
 
@@ -1202,6 +1229,18 @@ function startMultiScreenHttpServer(portOverride) {
           // 开发模式：显示器3已切为纯 Vue（依赖 Vite 编译 .vue）。
           // 9517 静态服务无法处理 .vue/模块图，因此将 display-3 目录下的请求统一跳转到 Vite dev server。
           if (!app.isPackaged && typeof pathname === 'string' && pathname.startsWith('/displays/display-3/')) {
+            const hostHeader = String(req.headers.host || '127.0.0.1').trim();
+            const hostName = hostHeader.includes(':') ? hostHeader.split(':')[0] : hostHeader;
+            const vitePort = Number(process.env.PIDS_DEV_SERVER_PORT || process.env.VITE_DEV_SERVER_PORT || '5180');
+            const redirectUrl = `http://${hostName}:${vitePort}${pathname}${reqUrl.search || ''}`;
+            res.statusCode = 302;
+            res.setHeader('Location', redirectUrl);
+            res.end();
+            return;
+          }
+
+          // 开发模式：component 显示端宿主页同样依赖 Vite 编译 .vue，静态服务无法直接提供
+          if (!app.isPackaged && pathname === '/display.html') {
             const hostHeader = String(req.headers.host || '127.0.0.1').trim();
             const hostName = hostHeader.includes(':') ? hostHeader.split(':')[0] : hostHeader;
             const vitePort = Number(process.env.PIDS_DEV_SERVER_PORT || process.env.VITE_DEV_SERVER_PORT || '5180');
@@ -1533,11 +1572,15 @@ async function switchDisplay(displayId, width, height, options = {}) {
             console.warn(`[main] switch-display: 配置的本地文件不存在: ${resolvedPath}`);
           }
         } else {
-          // 使用默认路径
-          if (displayId === 'display-1') {
+          // 使用默认路径：component 走通用宿主页，legacy 优先读注册表 manifest
+          const componentUrl = resolveComponentDisplayUrl(displayId);
+          if (componentUrl) {
+            expectedUrl = componentUrl;
+          } else if (displayId === 'display-1') {
             expectedUrl = getRendererUrl('displays/display-1/display_window.html');
           } else {
-            const customRel = path.join('displays', displayId, 'display_window.html');
+            const registryEntry = displayRegistry.getDisplayEntry(displayId);
+            const customRel = registryEntry || path.join('displays', displayId, 'display_window.html');
             const customPath = app.isPackaged 
               ? path.join(app.getAppPath(), 'out/renderer', customRel)
               : path.join(__dirname, '../renderer', customRel);
@@ -1569,10 +1612,14 @@ async function switchDisplay(displayId, width, height, options = {}) {
           showDisplayErrorDialog('第三方显示器识别失败', `显示端 "${displayConfig.name || displayId}" 配置错误`, errorDetails);
         }
 
-        if (displayId === 'display-1') {
+        const componentUrl = resolveComponentDisplayUrl(displayId);
+        if (componentUrl) {
+          expectedUrl = componentUrl;
+        } else if (displayId === 'display-1') {
           expectedUrl = getRendererUrl('displays/display-1/display_window.html');
         } else {
-          expectedUrl = getRendererUrl('display_window.html');
+          const registryEntry = displayRegistry.getDisplayEntry(displayId);
+          expectedUrl = getRendererUrl(registryEntry || 'display_window.html');
         }
       }
 
@@ -2444,6 +2491,83 @@ function getRendererUrl(htmlRelativePath) {
   return fileUrl;
 }
 
+// component 类型显示端由通用宿主页承载：display.html?displayId=xxx
+function getDisplayPageUrl(displayId) {
+  const base = getRendererUrl('display.html');
+  const sep = base.indexOf('?') >= 0 ? '&' : '?';
+  return `${base}${sep}displayId=${encodeURIComponent(String(displayId || ''))}`;
+}
+
+// 仅当注册表声明 type=component 时返回宿主 URL；其余返回 null，调用方保留旧逻辑
+function resolveComponentDisplayUrl(displayId) {
+  try {
+    const def = displayRegistry.getDisplayDefinition(displayId);
+    if (def && def.type === 'component') return getDisplayPageUrl(displayId);
+  } catch (e) {
+    console.warn('[main] 解析 component 显示端 URL 失败:', e);
+  }
+  return null;
+}
+
+// ==================== 用户显示端 IPC（userData 动态 manifest） ====================
+// 打包后 displays/display-registry.json 在只读 asar 内，新增显示端改为写入
+// <userData>/displays/<id>.json；displayRegistry 会在内置注册表之后合并这些 manifest。
+// 注意：处理器在模块加载时只注册一次，避免 createWindow 被重复调用时重复注册。
+function resolveUserDisplaysRootDir() {
+  // METRO_PIDS_USERDATA / METRO_PIDS_APP_ROOT 隔离逻辑统一由 displayRegistry 负责
+  return displayRegistry.getUserDisplaysRootDir();
+}
+
+try {
+  ipcMain.removeAllListeners('displays/list-sync');
+  ipcMain.on('displays/list-sync', (event) => {
+    try {
+      event.returnValue = {
+        version: 1,
+        displays: displayRegistry.listDisplayDefinitions()
+      };
+    } catch (e) {
+      console.warn('[main] displays/list-sync 失败:', e && e.message ? e.message : e);
+      event.returnValue = { version: 1, displays: [] };
+    }
+  });
+} catch (e) {
+  console.warn('[main] 注册 displays/list-sync 失败:', e && e.message ? e.message : e);
+}
+
+try { ipcMain.removeHandler('displays/create'); } catch (e) {}
+ipcMain.handle('displays/create', async (_event, payload) => {
+  try {
+    const source = payload && typeof payload === 'object' ? payload : {};
+    const result = userDisplays.createUserDisplay({
+      rootDir: resolveUserDisplaysRootDir(),
+      name: source.name,
+      templateId: source.templateId,
+      url: source.url
+    });
+    if (result && result.ok) displayRegistry.clearCache();
+    return result;
+  } catch (e) {
+    console.error('[main] displays/create 失败:', e);
+    return { ok: false, error: 'create-failed', message: String(e && (e.message || e) || e) };
+  }
+});
+
+try { ipcMain.removeHandler('displays/remove'); } catch (e) {}
+ipcMain.handle('displays/remove', async (_event, id) => {
+  try {
+    const result = userDisplays.removeUserDisplay({
+      rootDir: resolveUserDisplaysRootDir(),
+      id
+    });
+    if (result && result.ok) displayRegistry.clearCache();
+    return result;
+  } catch (e) {
+    console.error('[main] displays/remove 失败:', e);
+    return { ok: false, error: 'remove-failed', message: String(e && (e.message || e) || e) };
+  }
+});
+
 // 重新应用 Mica 效果的辅助函数
 function reapplyMicaEffect() {
   if (!mainWin || mainWin.isDestroyed()) return;
@@ -2655,7 +2779,19 @@ function createWindow() {
       // 检查原生模块是否存在
       const fs = require('fs');
       const path = require('path');
-      const micaElectronPath = path.join(__dirname, 'node_modules', 'mica-electron', 'src');
+      const micaElectronPath = (() => {
+        const candidates = [
+          // 开发环境：__dirname = <repo>/out/main，依赖在仓库根 node_modules
+          path.join(app.getAppPath(), 'node_modules', 'mica-electron', 'src'),
+          // 历史/兼容路径
+          path.join(__dirname, 'node_modules', 'mica-electron', 'src'),
+          path.join(__dirname, '..', 'node_modules', 'mica-electron', 'src')
+        ];
+        for (const candidate of candidates) {
+          try { if (fs.existsSync(candidate)) return candidate; } catch (e) {}
+        }
+        return candidates[0];
+      })();
       const arch = process.arch;
       const nodeFile = path.join(micaElectronPath, `micaElectron_${arch}.node`);
       if (fs.existsSync(nodeFile)) {
@@ -2728,6 +2864,8 @@ function createWindow() {
       // 非 Mica 情况下使用不透明深色背景，避免桌面合成拖慢拖拽
       backgroundColor: useMica ? '#00000000' : '#090d12',
       hasShadow: true, // 启用窗口阴影
+      thickFrame: true, // Win32 WS_THICKFRAME：无边框窗口保留 DWM 阴影/圆角
+      roundedCorners: true,
       show: true, // 立即显示窗口，避免页面加载失败导致窗口不显示
       // 隐藏默认标题栏，但保留系统窗口控制按钮
       titleBarStyle: 'hidden',
@@ -2979,12 +3117,14 @@ function createWindow() {
           if (isWindows && MicaBrowserWindow !== BrowserWindow && MAIN_BLUR_ENABLED) {
             if (IS_WINDOWS_11 && typeof mainWin.setMicaAcrylicEffect === 'function') {
               mainWin.setMicaAcrylicEffect();
+              ensureMicaFrameChrome(mainWin);
               console.log('[MainWindow] ✅ 页面加载后重新应用 Mica Acrylic 效果');
               
               // 再次延迟应用，确保模糊效果生效
               setTimeout(() => {
                 mainWin.setBackgroundColor('#00000000');
                 mainWin.setMicaAcrylicEffect();
+                ensureMicaFrameChrome(mainWin);
                 console.log('[MainWindow] ✅ 延迟再次应用 Mica Acrylic 效果，确保模糊显示');
               }, 200);
             } else if (WIN10 && typeof mainWin.setAcrylic === 'function') {
@@ -3387,6 +3527,9 @@ function createWindow() {
   });
 
   // 文件选择对话框（提前注册，避免后续初始化未执行到导致缺少 handler）
+  // createWindow 可能被重复调用（热重载/多窗口路径），先移除旧 handler 再注册，避免
+  // Electron 抛 "Attempted to register a second handler"。
+  try { ipcMain.removeHandler('dialog/showOpenDialog'); } catch (e) {}
   ipcMain.handle('dialog/showOpenDialog', async (event, options) => {
     const win = BrowserWindow.fromWebContents(event.sender) || mainWin;
     if (!win) return { canceled: true };
@@ -4664,22 +4807,6 @@ function createWindow() {
     };
   });
 
-  // 文件选择对话框
-  ipcMain.handle('dialog/showOpenDialog', async (event, options) => {
-    const win = BrowserWindow.fromWebContents(event.sender) || mainWin;
-    if (!win) return { canceled: true };
-    try {
-      const result = await dialog.showOpenDialog(win, {
-        ...options,
-        properties: options.properties || ['openFile']
-      });
-      return result;
-    } catch (e) {
-      console.error('[main] showOpenDialog error:', e);
-      return { canceled: true, error: String(e) };
-    }
-  });
-
   ipcMain.removeHandler('effects/dialog-blur');
   ipcMain.handle('effects/dialog-blur', (event, enable) => {
     const win = BrowserWindow.fromWebContents(event.sender) || mainWin;
@@ -4865,7 +4992,7 @@ function createWindow() {
           console.log('[BrowserView:topbar] ✅ 顶部栏页面加载完成');
           // 页面加载完成后再次确保顶部栏在最顶层
           try {
-            if (mainWin && !mainWin.isDestroyed() && topbarView && !topbarView.isDestroyed()) {
+            if (mainWin && !mainWin.isDestroyed() && topbarView && topbarView.webContents && !topbarView.webContents.isDestroyed()) {
               mainWin.setTopBrowserView(topbarView);
             }
           } catch (e) {
@@ -5010,6 +5137,46 @@ function updateBrowserViewsLayout() {
  * @param {object} bounds 相对位置和大小 {x: 0-1, y: 0-1, width: 0-1, height: 0-1}
  * @returns {BrowserView|null}
  */
+// 兼容 Electron 30+ 新的 console-message 事件签名（event, details）与旧签名。
+// Electron 45 起旧参数已弃用，继续用旧签名会刷 deprecation 警告。
+function normalizeConsoleLevel(level) {
+  if (typeof level === 'number') return level;
+  if (level === 'error') return 2;
+  if (level === 'warning' || level === 'warn') return 1;
+  return 0;
+}
+
+function attachConsoleMessageForwarder(webContents, prefix) {
+  try {
+    // Electron 30+ 使用 (event, details) 两参数签名；45 起旧参数已弃用。
+    // 保留旧 Electron 的兼容分支，便于回滚时仍能正常转发日志。
+    const electronMajor = Number.parseInt(String(process.versions.electron || '0'), 10);
+    if (electronMajor >= 30) {
+      // Electron 30+ 的新行为：单参数事件对象 { level, message, lineNumber, sourceId, frame }
+      // 注意监听器必须只声明 1 个形参，否则 Electron 会按旧签名回退并打印弃用警告。
+      webContents.on('console-message', (details) => {
+        const info = details && typeof details === 'object' ? details : {};
+        const level = normalizeConsoleLevel(info.level);
+        const at = info.sourceId ? `(${info.sourceId}:${info.lineNumber})` : '';
+        if (level === 0) console.log(prefix, info.message, at);
+        else if (level === 1) console.warn(prefix, info.message, at);
+        else if (level === 2) console.error(prefix, info.message, at);
+        else console.error(prefix, `[console:${level}]`, info.message, at);
+      });
+    } else {
+      webContents.on('console-message', (event, level, message, line, sourceId) => {
+        const at = sourceId ? `(${sourceId}:${line})` : '';
+        if (level === 0) console.log(prefix, message, at);
+        else if (level === 1) console.warn(prefix, message, at);
+        else if (level === 2) console.error(prefix, message, at);
+        else console.error(prefix, `[console:${level}]`, message, at);
+      });
+    }
+  } catch (e) {
+    // ignore
+  }
+}
+
 function createBrowserView(viewId, url, bounds = { x: 0, y: 0, width: 1, height: 1 }) {
   console.log(`[BrowserView] ========== 创建 BrowserView: ${viewId} ==========`);
   console.log(`[BrowserView:${viewId}] URL:`, url);
@@ -5079,14 +5246,7 @@ function createBrowserView(viewId, url, bounds = { x: 0, y: 0, width: 1, height:
   });
 
   // 监听 console 消息并转发到主进程（需在 loadURL 之前注册，避免丢失早期错误）
-  view.webContents.on('console-message', (event, level, message, line, sourceId) => {
-    const prefix = `[BrowserView:${viewId}]`;
-    const at = sourceId ? `(${sourceId}:${line})` : '';
-    if (level === 0) console.log(prefix, message, at);
-    else if (level === 1) console.warn(prefix, message, at);
-    else if (level === 2) console.error(prefix, message, at);
-    else console.error(prefix, `[console:${level}]`, message, at);
-  });
+  attachConsoleMessageForwarder(view.webContents, `[BrowserView:${viewId}]`);
   
   // 加载URL
   console.log(`[BrowserView:${viewId}] 📥 开始加载 URL:`, url);
@@ -8898,6 +9058,7 @@ ipcMain.handle('mica/set-mica-effect', async () => {
     // 注意：Mica Acrylic 效果可能需要窗口有焦点才能显示
     // 如果窗口失去焦点，效果可能会消失
     mainWin.setMicaAcrylicEffect();
+    ensureMicaFrameChrome(mainWin);
     console.log('[Mica IPC] 步骤4: 已调用 setMicaAcrylicEffect()');
     
     // 尝试使用 alwaysFocused 来保持 Mica 效果（如果可用）
@@ -8923,6 +9084,7 @@ ipcMain.handle('mica/set-mica-effect', async () => {
       try {
         mainWin.setBackgroundColor('#00000000');
         mainWin.setMicaAcrylicEffect();
+        ensureMicaFrameChrome(mainWin);
         const bgFinal = mainWin.getBackgroundColor();
         console.log('[Mica IPC] 步骤5: 延迟再次应用 Mica Acrylic 效果，最终背景色:', bgFinal);
         console.log('[Mica IPC] 💡 提示：即使显示 #000000，Mica 模糊效果应该仍然可见');
@@ -10785,7 +10947,7 @@ function installGlobalDisplayWindowOpenRouting() {
     try {
       contents.setWindowOpenHandler(({ url }) => {
         const target = String(url || '');
-        const isDisplayWindow = /display_window\.html/i.test(target);
+        const isDisplayWindow = /display_window\.html/i.test(target) || /\/display\.html/i.test(target);
         if (!isDisplayWindow) return { action: 'allow' };
 
         if (!isAppShuttingDown) {
@@ -11738,6 +11900,12 @@ async function createDisplayWindow(width, height, displayId = 'display-1') {
     }
 
     // 跳过后续的配置读取逻辑
+  } else if (displayRegistry.isFixedSizeDisplay(displayId)) {
+    // 注册表声明的固定尺寸（display-2/display-3 仍走上面各自的兼容分支，保持原行为）
+    const registrySize = displayRegistry.getDisplaySize(displayId);
+    logicalWidth = registrySize ? registrySize.width : defaultWidth;
+    logicalHeight = registrySize ? registrySize.height : defaultHeight;
+    console.log(`[main] ${displayId} 使用注册表固定尺寸:`, logicalWidth, 'x', logicalHeight);
   } else if (false) { // 原来的 display-2 逻辑已移到上面，这里永远不会执行
     // 尝试从配置读取 display-2 的尺寸
     try {
@@ -12073,18 +12241,19 @@ async function createDisplayWindow(width, height, displayId = 'display-1') {
     } else {
       console.warn(`[main] ⚠️ 配置的本地文件不存在: ${resolvedPath}，使用默认路径`);
       // 回退到默认路径
-      if (displayId === 'display-1') {
+      const componentUrl = resolveComponentDisplayUrl(displayId);
+      if (componentUrl) {
+        dispPath = componentUrl;
+      } else if (displayId === 'display-1') {
         dispPath = getRendererUrl('displays/display-1/display_window.html');
       } else {
-        const customRel = `displays/${displayId}/display_window.html`;
+        const customRel = displayRegistry.getDisplayEntry(displayId) || `displays/${displayId}/display_window.html`;
         const customPath = app.isPackaged 
           ? path.join(app.getAppPath(), 'out/renderer', customRel)
           : path.join(__dirname, '../renderer', customRel);
-        if (fs.existsSync(customPath)) {
-          dispPath = getRendererUrl(customRel);
-        } else {
-          dispPath = getRendererUrl('display_window.html');
-        }
+        dispPath = fs.existsSync(customPath)
+          ? getRendererUrl(customRel)
+          : getRendererUrl('display_window.html');
       }
     }
   } else {
@@ -12104,12 +12273,16 @@ async function createDisplayWindow(width, height, displayId = 'display-1') {
       showDisplayErrorDialog('第三方显示器识别失败', `显示端 "${displayConfig.name || displayId}" 配置错误`, errorDetails);
     }
     
-    if (displayId === 'display-1') {
+    const componentUrl = resolveComponentDisplayUrl(displayId);
+    if (componentUrl) {
+      dispPath = componentUrl;
+      console.log(`[main] 使用 component 显示端宿主页: ${dispPath}`);
+    } else if (displayId === 'display-1') {
       dispPath = getRendererUrl('displays/display-1/display_window.html');
       console.log(`[main] 使用显示器1 路径: ${dispPath}`);
     } else {
-      // 检查是否存在对应的显示端文件
-      const customRel = `displays/${displayId}/display_window.html`;
+      // 检查是否存在对应的显示端文件（优先读注册表 manifest）
+      const customRel = displayRegistry.getDisplayEntry(displayId) || `displays/${displayId}/display_window.html`;
       // 直接使用 getRendererUrl 的逻辑来构建路径进行检查
       let customPath;
       
@@ -12237,18 +12410,7 @@ async function createDisplayWindow(width, height, displayId = 'display-1') {
   displayWin.loadURL(dispPath);
 
   // 转发显示端控制台日志，便于排查黑屏
-  try {
-    displayWin.webContents.on('console-message', (event, level, message, line, sourceId) => {
-      const prefix = `[DisplayWindow:${displayId}]`;
-      const at = sourceId ? `(${sourceId}:${line})` : '';
-      if (level === 0) console.log(prefix, message, at);
-      else if (level === 1) console.warn(prefix, message, at);
-      else if (level === 2) console.error(prefix, message, at);
-      else console.error(prefix, `[console:${level}]`, message, at);
-    });
-  } catch (e) {
-    // ignore
-  }
+  attachConsoleMessageForwarder(displayWin.webContents, `[DisplayWindow:${displayId}]`);
   
   // 监听加载失败事件，特别是第三方显示器
   displayWin.webContents.on('did-fail-load', (event, errorCode, errorDescription, validatedURL, isMainFrame) => {
@@ -12539,6 +12701,8 @@ function createLineManagerWindow() {
     resizable: true,
     backgroundColor: '#00000000', // 完全透明的背景色
     hasShadow: true, // 启用窗口阴影
+    thickFrame: true,
+    roundedCorners: true,
     titleBarStyle: 'hidden', // 隐藏默认标题栏
     titleBarOverlay: process.platform === 'win32' ? {
       color: 'rgba(0, 0, 0, 0)', // 透明背景
@@ -12588,6 +12752,7 @@ function createLineManagerWindow() {
               if (MAIN_BLUR_ENABLED && IS_WINDOWS_11 && typeof lineManagerWin.setMicaAcrylicEffect === 'function') {
                 lineManagerWin.setBackgroundColor('#00000000');
                 lineManagerWin.setMicaAcrylicEffect();
+                ensureMicaFrameChrome(lineManagerWin);
                 console.log('[LineManagerWindow] ✅ 重新应用 Mica Acrylic 效果');
               } else {
                 // 2026-02: 出于兼容性考虑，暂时不在 Windows 10 上主动调用 setAcrylic

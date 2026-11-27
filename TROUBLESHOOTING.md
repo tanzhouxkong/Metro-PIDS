@@ -97,6 +97,47 @@ npm run build
 ### Q: 图片或其他资源加载失败
 **A**: 确保所有资源都在 `assets/` 目录中，并且路径使用相对路径
 
+## 开发启动问题（npm run dev）
+
+### Q: `Error: Electron uninstall`
+
+**原因**：`electron` 的 postinstall 没有执行（常见于 `npm ci --ignore-scripts`，
+或 npm 的 allow-scripts 策略拦截了 install 脚本），`node_modules/electron/dist/electron.exe`
+不存在。
+
+**修复**：
+
+```bash
+npm run fix:electron
+# 或
+node node_modules/electron/install.js
+# 或（会重新跑 postinstall）
+npm rebuild electron
+```
+
+国内网络可先设置镜像：
+
+```bash
+set ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
+npm run fix:electron
+```
+
+### Q: `Cannot read properties of undefined (reading 'on')`（DisplayHost.vue）
+
+**原因**：渲染进程 `esbuild.target` 低于 `es2020` 时，esbuild 会把 `import.meta`
+降级成 `const import_meta = {}`，Vue SFC 的 HMR 代码 `import_meta.hot.on(...)`
+在 dev 下就会报 undefined。生产构建不受影响。
+
+**修复**：`electron.vite.config.js` 的 `renderer.esbuild.target` 已改为 `chrome128`
+（Electron 32 自带 Chromium 128），不要再改回 `es2015`。
+
+### Q: `Attempted to register a second handler for 'dialog/showOpenDialog'`
+
+**原因**：`createWindow()` 内重复注册了同一个 IPC handler。
+
+**修复**：已删除重复注册，并在注册前 `ipcMain.removeHandler('dialog/showOpenDialog')`；
+`createWindow` 被重复调用也不会再抛错。
+
 ## 调试技巧
 
 1. **临时禁用代码压缩**（仅用于调试）

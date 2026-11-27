@@ -1,0 +1,26 @@
+{
+  "$schema": "../shared/registry/display-config.schema.json",
+  "id": "display-2",
+  "type": "legacy",
+  "entry": "displays/display-2/display_window.html",
+  "name": "副显示器",
+  "nameKey": "displayBuiltin.display2.name",
+  "description": "辅助显示端，用于补充信息展示",
+  "descriptionKey": "displayBuiltin.display2.description",
+  "defaultSize": {
+    "width": 1900,
+    "height": 600
+  },
+  "fixedSize": true,
+  "system": true,
+  "order": 20,
+  "capabilities": {
+    "sync": true,
+    "keyboard": true,
+    "recording": true,
+    "audio": true,
+    "footerLed": true,
+    "uiVariants": ["classic", "modern"]
+  },
+  "notes": "displays/config.json 展示尺寸为 1600x620；main.js 运行时强制 1900x600，fixedSize 以运行时为准。"
+}

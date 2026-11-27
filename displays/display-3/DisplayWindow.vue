@@ -226,8 +226,49 @@
 
         <section class="right-area">
           <div v-if="!isFormationScreen" ref="routeBackdropRef" class="route-backdrop">
+            <!-- 直线布局 -->
+            <template v-if="layoutMode === 'linear' && !isLoopLine">
+              <div class="linear-route-layer" :style="{ '--linear-label-font': linearLabelFontSize + 'px' }">
+                <div class="linear-route-track">
+                  <div class="linear-route-progress" :style="{ left: linearProgress.left + '%', width: linearProgress.width + '%' }"></div>
+                </div>
+                <div
+                  v-for="arrow in linearArrows"
+                  :key="arrow.key"
+                  class="linear-arrow"
+                  :class="{ current: arrow.current, reverse: arrow.reverse }"
+                  :style="{ left: arrow.x + '%' }"
+                >
+                  <i class="fas fa-chevron-right"></i>
+                </div>
+                <div
+                  v-for="station in linearStations"
+                  :key="station.key"
+                  class="linear-station"
+                  :class="{ passed: station.isPassed, current: station.isCurrent, skip: station.skip, first: station.isFirst, last: station.isLast, next: station.isNext }"
+                  :style="{ left: station.x + '%' }"
+                >
+                  <div class="linear-station-badges" v-if="station.transfers.length || station.expressStop">
+                    <span
+                      v-for="(tr, ti) in station.transfers.slice(0, 2)"
+                      :key="`lt-${station.key}-${ti}`"
+                      class="linear-transfer-badge"
+                      :style="{ background: tr.color || '#8a8a8a' }"
+                    >{{ tr.shortName }}</span>
+                    <span v-if="station.expressStop" class="linear-express-badge">大站</span>
+                    <span v-if="station.skip" class="linear-skip-badge">跳停</span>
+                  </div>
+                  <div class="linear-station-dot" :style="{ '--station-color': station.color }"></div>
+                  <div class="linear-station-labels">
+                    <div class="linear-station-cn">{{ station.name }}</div>
+                    <div class="linear-station-en">{{ station.nameEn }}</div>
+                  </div>
+                </div>
+              </div>
+            </template>
+
             <!-- 非环线：使用原来的 C 型线路图 -->
-            <template v-if="!isLoopLine">
+            <template v-else-if="!isLoopLine">
               <svg class="route-svg" :viewBox="`0 0 ${ROUTE_AREA_WIDTH} 600`" preserveAspectRatio="none" aria-hidden="true">
                 <defs>
                   <linearGradient id="d3BgGradient" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -557,6 +598,8 @@ import {
   computeRingLayoutGeometry,
   getStationTransferInfo
 } from '../../src/utils/displayStationCalculator.js'
+import { parseColorMarkup } from '../shared/runtime/text.js'
+import { polarToCartesian } from '../shared/runtime/geometry.js'
 
 const BASE_WIDTH = 1900
 const BASE_HEIGHT = 600
@@ -641,6 +684,71 @@ const ui = reactive(createDefaultUi())
 const scale = ref(1)
 const trackPathRef = ref(null)
 const cTypeArrows = ref([])
+const layoutMode = ref('c-type')
+
+const linearStations = computed(() => {
+  const list = Array.isArray(ui.routeStations) && ui.routeStations.length
+    ? ui.routeStations
+    : (Array.isArray(ui.stations) ? ui.stations : [])
+  const total = list.length
+  const currentIndex = Number(ui.routeCurrentStationIndex ?? ui.currentStationIndex ?? 0)
+  return list.map((station, index) => ({
+    key: station.id ?? station.originalIndex ?? index,
+    name: station.name || station.cn || '--',
+    nameEn: station.nameEn || station.en || '',
+    x: total > 1 ? 2 + (index / (total - 1)) * 96 : 50,
+    isCurrent: index === currentIndex,
+    isNext: index === (/(down|inner)/i.test(String(ui.direction || '')) ? currentIndex - 1 : currentIndex + 1),
+    isFirst: index === 0,
+    isLast: index === total - 1,
+    isPassed: index < currentIndex,
+    skip: station.skip === true,
+    expressStop: station.expressStop === true,
+    transfers: Array.isArray(station.transfers) ? station.transfers : [],
+    color: station.dotColor || station.color || ui.themeColor || '#169cff'
+  }))
+})
+
+const linearProgress = computed(() => {
+  const total = linearStations.value.length
+  const currentIndex = Number(ui.routeCurrentStationIndex ?? ui.currentStationIndex ?? 0)
+  if (total < 2) return { left: 0, width: 0 }
+  const position = (Math.max(0, Math.min(total - 1, currentIndex)) / (total - 1)) * 100
+  const down = /down|inner/i.test(String(ui.direction || ''))
+  return down
+    ? { left: 0, width: position }
+    : { left: position, width: 100 - position }
+})
+
+const linearArrows = computed(() => {
+  const total = linearStations.value.length
+  const currentIndex = Number(ui.routeCurrentStationIndex ?? ui.currentStationIndex ?? 0)
+  const down = /down|inner/i.test(String(ui.direction || ''))
+  if (total < 2) return []
+  const arrows = []
+  linearStations.value.slice(0, -1).forEach((station, index) => {
+    const mid = 1 + ((index + 0.5) / (total - 1)) * 98
+    const isCurrent = down ? index === currentIndex - 1 : index === currentIndex
+    arrows.push({
+      key: `linear-arrow-${station.key}-${index}-a`,
+      x: mid - 0.6,
+      reverse: down,
+      current: isCurrent
+    })
+    arrows.push({
+      key: `linear-arrow-${station.key}-${index}-b`,
+      x: mid + 0.6,
+      reverse: down,
+      current: isCurrent
+    })
+  })
+  return arrows
+})
+
+const linearLabelFontSize = computed(() => {
+  const total = linearStations.value.length
+  return Math.max(9, Math.min(24, Math.max(10, Math.min(22, Math.round(680 / Math.max(1, total))))))
+})
 const routeBackdropRef = ref(null)
 const routeBackdropSize = reactive({ width: ROUTE_AREA_WIDTH, height: BASE_HEIGHT })
 const cTypeArrowRefs = new Map()
@@ -697,14 +805,6 @@ function clamp(value, min, max) {
 function safeText(value, fallback = '--') {
   const text = String(value ?? '').trim()
   return text || fallback
-}
-
-function polarToCartesian(cx, cy, r, deg) {
-  const rad = (deg * Math.PI) / 180
-  return {
-    x: cx + (r * Math.cos(rad)),
-    y: cy + (r * Math.sin(rad))
-  }
 }
 
 function buildTransferDotSegments(station, themeColor) {
@@ -1363,8 +1463,8 @@ function normalizeSyncData(appData = {}, rtState = null) {
   const derivedStations = deriveWindowStations(stations, focusIndex)
   const exitGuideStation = rtStateNum === 1 ? nextStationRaw : focusStation
   const exitGuide = buildExitGuide(
-    exitGuideStation?._effectiveDoor || exitGuideStation?.door || exitGuideStation?.dock,
-    exitGuideStation?.door || exitGuideStation?.dock
+    exitGuideStation?._effectiveDoor || exitGuideStation?.door,
+    exitGuideStation?.door
   )
 
   lastDisplay3DirType = currDirType || lastDisplay3DirType
@@ -1710,48 +1810,6 @@ const ringArrows = computed(() => {
   return arrows
 })
 
-function parseColorMarkup(text) {
-  if (!text || typeof text !== 'string') return text
-  const regex = /<([^>]+)>([^<]*)<\/>/g
-  let result = text
-  let match
-  while ((match = regex.exec(text)) !== null) {
-    const colorValue = match[1].trim()
-    const content = match[2]
-    const fullMatch = match[0]
-    let isValidColor = false
-    let cssColor = ''
-    const colorNames = {
-      red: 'red', blue: 'blue', green: 'green', yellow: 'yellow',
-      orange: 'orange', purple: 'purple', pink: 'pink', black: 'black',
-      white: 'white', gray: 'gray', grey: 'grey', brown: 'brown',
-      cyan: 'cyan', magenta: 'magenta', lime: 'lime', navy: 'navy',
-      olive: 'olive', teal: 'teal', aqua: 'aqua', silver: 'silver',
-      maroon: 'maroon', fuchsia: 'fuchsia'
-    }
-    if (colorNames[colorValue.toLowerCase()]) {
-      isValidColor = true
-      cssColor = colorNames[colorValue.toLowerCase()]
-    } else if (/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(colorValue)) {
-      isValidColor = true
-      cssColor = colorValue
-    } else if (/^rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*(,\s*[\d.]+\s*)?\)$/.test(colorValue)) {
-      isValidColor = true
-      cssColor = colorValue
-    }
-    if (isValidColor) {
-      const escapedContent = String(content)
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;')
-      result = result.replace(fullMatch, `<span style="color: ${cssColor};">${escapedContent}</span>`)
-    }
-  }
-  return result
-}
-
 const ringNodes = computed(() => {
   if (!isLoopLine.value) return []
   const geom = ringLayoutGeometry.value
@@ -1985,6 +2043,12 @@ function handleIncomingMessage(message) {
   }
 
   if (settings?.display) {
+    const syncedLayout =
+      settings.display.displays?.['display-3']?.layoutMode ??
+      settings.display.display3LayoutMode
+    if (syncedLayout === 'linear' || syncedLayout === 'c-type') {
+      layoutMode.value = syncedLayout
+    }
     const syncedTrainFormation = readTrainFormationFromSettingsPayload(settings)
     if (syncedTrainFormation !== null) {
       applyTrainFormation(syncedTrainFormation)
@@ -4642,6 +4706,172 @@ watch([destCnText, destEnText, nextCnText, nextEnText, scale], () => {
   inset: 0;
   z-index: 5;
   pointer-events: none;
+}
+
+/* 直线线路图：按百分比均匀铺开，站名竖排，多站时字号随数量缩小 */
+.linear-route-layer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+.linear-route-track {
+  position: absolute;
+  left: 2%;
+  right: 2%;
+  top: 50%;
+  height: 18px;
+  transform: translateY(-50%);
+  border-radius: 9px;
+  background: #ccc;
+}
+.linear-route-progress {
+  position: absolute;
+  top: 0;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--accent, #169cff);
+}
+.linear-arrow {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  color: #fff;
+  font-size: 18px;
+  line-height: 1;
+  pointer-events: none;
+}
+.linear-arrow.reverse {
+  transform: translate(-50%, -50%) rotate(180deg);
+}
+.linear-arrow.current i {
+  animation: arrow-white-yellow-blink 2s infinite;
+}
+.linear-station {
+  position: absolute;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform: translateX(-50%);
+  z-index: 4;
+}
+.linear-station-dot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 4px solid var(--station-color, #169cff);
+  background: #fff;
+  box-sizing: border-box;
+}
+.linear-station-badges {
+  position: absolute;
+  bottom: 28px;
+  left: 0;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  z-index: 6;
+}
+.linear-transfer-badge,
+.linear-express-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.linear-express-badge {
+  background: #ffa502;
+}
+.linear-skip-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #95a5a6;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.linear-station.passed .linear-station-dot {
+  border-color: #ccc;
+}
+.linear-station.current .linear-station-dot {
+  width: 26px;
+  height: 26px;
+  border-width: 5px;
+  background: var(--station-color, #169cff);
+}
+.linear-station.next .linear-station-dot {
+  border-color: var(--station-color, #169cff);
+  animation: dot-target-scale-pulse 1.1s ease-in-out infinite;
+}
+.linear-station.next .linear-station-cn,
+.linear-station.next .linear-station-en {
+  color: var(--accent, #169cff);
+}
+.linear-station-labels {
+  position: absolute;
+  left: 0;
+  top: 16px;
+  transform: translateX(-50%);
+  max-height: 190px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 4px;
+  color: #333;
+}
+.linear-station.first .linear-station-labels {
+  left: 8px;
+  transform: none;
+}
+.linear-station.last .linear-station-labels {
+  left: -8px;
+  transform: translateX(-100%);
+}
+.linear-station-cn {
+  writing-mode: vertical-rl;
+  font-size: var(--linear-label-font, 18px);
+  font-weight: 700;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+.linear-station-en {
+  writing-mode: vertical-rl;
+  margin-top: 0;
+  font-weight: 600;
+  font-size: calc(var(--linear-label-font, 18px) * 0.62);
+  line-height: 1.1;
+  color: #777;
+  white-space: nowrap;
+}
+.linear-station.passed .linear-station-labels {
+  color: #aaa;
+}
+.linear-station.current .linear-station-cn {
+  color: var(--accent, #169cff);
 }
 
 .station-node {

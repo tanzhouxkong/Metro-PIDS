@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "generatedAt": "2026-11-27T11:36:34.088Z",
+  "generatedFrom": [
+    "displays/display-1/display.config.json",
+    "displays/display-2/display.config.json",
+    "displays/display-3/display.config.json"
+  ],
+  "order": [
+    "display-1",
+    "display-2",
+    "display-3"
+  ],
+  "displays": {
+    "display-1": {
+      "$schema": "../shared/registry/display-config.schema.json",
+      "id": "display-1",
+      "type": "component",
+      "component": "./DisplayWindow.vue",
+      "selfManaged": true,
+      "name": "主显示器",
+      "nameKey": "displayBuiltin.display1.name",
+      "description": "主要显示端，用于主要信息展示",
+      "descriptionKey": "displayBuiltin.display1.description",
+      "defaultSize": {
+        "width": 1900,
+        "height": 600
+      },
+      "fixedSize": false,
+      "system": true,
+      "order": 10,
+      "capabilities": {
+        "sync": true,
+        "keyboard": true,
+        "recording": true,
+        "audio": true,
+        "wallpaper": true,
+        "layoutSwitch": [
+          "linear",
+          "c-type"
+        ],
+        "lineNameMerge": true
+      },
+      "notes": "display-1 不强制尺寸，默认 1900x600；selfManaged=true 表示组件自己处理 SYNC/快捷键/缩放。回滚：把 type 改回 legacy 并补 entry=displays/display-1/display_window.html。",
+      "origin": "builtin"
+    },
+    "display-2": {
+      "$schema": "../shared/registry/display-config.schema.json",
+      "id": "display-2",
+      "type": "legacy",
+      "entry": "displays/display-2/display_window.html",
+      "name": "副显示器",
+      "nameKey": "displayBuiltin.display2.name",
+      "description": "辅助显示端，用于补充信息展示",
+      "descriptionKey": "displayBuiltin.display2.description",
+      "defaultSize": {
+        "width": 1900,
+        "height": 600
+      },
+      "fixedSize": true,
+      "system": true,
+      "order": 20,
+      "capabilities": {
+        "sync": true,
+        "keyboard": true,
+        "recording": true,
+        "audio": true,
+        "footerLed": true,
+        "uiVariants": [
+          "classic",
+          "modern"
+        ]
+      },
+      "notes": "displays/config.json 展示尺寸为 1600x620；main.js 运行时强制 1900x600，fixedSize 以运行时为准。",
+      "selfManaged": false,
+      "origin": "builtin"
+    },
+    "display-3": {
+      "$schema": "../shared/registry/display-config.schema.json",
+      "id": "display-3",
+      "type": "legacy",
+      "entry": "displays/display-3/display_window.html",
+      "name": "LCD弧形布局",
+      "nameKey": "displayBuiltin.display3.name",
+      "description": "通用 LCD 弧形线路图显示端",
+      "descriptionKey": "displayBuiltin.display3.description",
+      "defaultSize": {
+        "width": 1900,
+        "height": 600
+      },
+      "fixedSize": true,
+      "system": true,
+      "order": 30,
+      "capabilities": {
+        "sync": true,
+        "keyboard": true,
+        "recording": true,
+        "audio": true,
+        "formation": true,
+        "arcLayout": true
+      },
+      "notes": "main.js 运行时强制 1900x600。",
+      "selfManaged": false,
+      "origin": "builtin"
+    }
+  }
+}

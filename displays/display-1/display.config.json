@@ -1,0 +1,28 @@
+{
+  "$schema": "../shared/registry/display-config.schema.json",
+  "id": "display-1",
+  "type": "component",
+  "component": "./DisplayWindow.vue",
+  "selfManaged": true,
+  "name": "主显示器",
+  "nameKey": "displayBuiltin.display1.name",
+  "description": "主要显示端，用于主要信息展示",
+  "descriptionKey": "displayBuiltin.display1.description",
+  "defaultSize": {
+    "width": 1900,
+    "height": 600
+  },
+  "fixedSize": false,
+  "system": true,
+  "order": 10,
+  "capabilities": {
+    "sync": true,
+    "keyboard": true,
+    "recording": true,
+    "audio": true,
+    "wallpaper": true,
+    "layoutSwitch": ["linear", "c-type"],
+    "lineNameMerge": true
+  },
+  "notes": "display-1 不强制尺寸，默认 1900x600；selfManaged=true 表示组件自己处理 SYNC/快捷键/缩放。回滚：把 type 改回 legacy 并补 entry=displays/display-1/display_window.html。"
+}

@@ -8,6 +8,7 @@ import { i18n } from './locales/index.js'
 import glassmorphism from './directives/glassmorphism.js'
 import { installAntd } from './installAntd.js'
 import { installRendererDiagnostics } from './utils/rendererDiagnostics.js'
+import { pinia } from './stores/index'
 // 在 Ant Design 样式之后加载，确保 PIDS 控制台覆盖生效
 import './styles/console-page-ant.css'
 import './styles/settings-page-ant.css'
@@ -34,6 +35,7 @@ window.addEventListener('unhandledrejection', (event) => {
 
 // 创建并挂载 Vue 应用（让错误冒泡到全局监听器和 index.html 覆盖层）
 const app = createApp(App)
+app.use(pinia)
 installAntd(app)
 app.use(i18n)
 app.use(glassmorphism)

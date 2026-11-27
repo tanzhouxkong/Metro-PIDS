@@ -28,6 +28,14 @@
     "build:win:publish": "electron-vite build && electron-builder --win --publish=always",
     "publish:gh": "electron-vite build && electron-builder --win --publish=always",
     "build:sdk": "node ./scripts/build-display-sdk.js",
+    "registry:build": "node scripts/generate-display-registry.mjs",
+    "registry:check": "node scripts/generate-display-registry.mjs --check",
+    "new:display": "node scripts/create-display.mjs",
+    "test:registry": "node --test scripts/generate-display-registry.test.mjs scripts/display-registry-main.test.mjs scripts/display-runtime.test.mjs scripts/user-displays.test.mjs scripts/station-door.test.mjs",
+    "test:stores": "node --test scripts/pids-store.test.mjs",
+    "test:types": "node --test scripts/display-registry-types.test.mjs",
+    "typecheck": "vue-tsc --noEmit",
+    "fix:electron": "node node_modules/electron/install.js",
     "clean:vite:all": "node scripts/clean-vite-cache.js --clean-out"
   },
   "build": {
@@ -98,10 +106,6 @@
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico",
-      "signingHashAlgorithms": [
-        "sha256"
-      ],
-      "sign": null,
       "publish": [
         {
           "provider": "github",
@@ -141,23 +145,26 @@
     "@zip.js/zip.js": "^2.8.21",
     "antdv-next": "^1.1.7",
     "archiver": "^7.0.1",
-    "electron-log": "^5.4.3",
+    "electron-log": "^5.4.4",
     "electron-store": "^11.0.2",
     "electron-updater": "^6.7.3",
     "extract-zip": "^2.0.1",
     "fastest-levenshtein": "^1.0.16",
     "glob": "^13.0.6",
-    "mica-electron": "^1.5.17",
+    "mica-electron": "^1.5.18",
     "photoviewer": "^3.11.1",
+    "pinia": "^4.1.0",
     "vue": "^3.5.26",
     "vue-i18n": "^9.14.5",
     "ws": "^8.19.0"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.1.0",
-    "electron": "^32.3.3",
-    "electron-builder": "^24.13.3",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^5.0.0",
-    "sass": "^1.97.3"
+    "sass": "^1.97.3",
+    "typescript": "^6.0.3",
+    "vue-tsc": "^3.3.14"
   }
 }

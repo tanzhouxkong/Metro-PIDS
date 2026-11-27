@@ -51,6 +51,38 @@ contextBridge.exposeInMainWorld('electronAPI', {
       return false;
     }
   },
+  // 用户显示端（userData 动态 manifest）：同步列出 / 新建 / 删除
+  displays: {
+    listSync: () => {
+      try {
+        const result = ipcRenderer.sendSync('displays/list-sync');
+        if (!result || typeof result !== 'object') return { version: 1, displays: [] };
+        return {
+          version: result.version || 1,
+          displays: Array.isArray(result.displays) ? result.displays : []
+        };
+      } catch (e) {
+        console.error('displays.listSync failed:', e);
+        return { version: 1, displays: [] };
+      }
+    },
+    create: async (payload) => {
+      try {
+        return await ipcRenderer.invoke('displays/create', payload);
+      } catch (e) {
+        console.error('displays.create failed:', e);
+        return { ok: false, error: String(e && (e.message || e) || e) };
+      }
+    },
+    remove: async (id) => {
+      try {
+        return await ipcRenderer.invoke('displays/remove', id);
+      } catch (e) {
+        console.error('displays.remove failed:', e);
+        return { ok: false, error: String(e && (e.message || e) || e) };
+      }
+    }
+  },
   syncSettings: async (settings) => {
     try {
       return await ipcRenderer.invoke('settings/sync', settings);

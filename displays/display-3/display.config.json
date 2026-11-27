@@ -1,0 +1,26 @@
+{
+  "$schema": "../shared/registry/display-config.schema.json",
+  "id": "display-3",
+  "type": "legacy",
+  "entry": "displays/display-3/display_window.html",
+  "name": "LCD弧形布局",
+  "nameKey": "displayBuiltin.display3.name",
+  "description": "通用 LCD 弧形线路图显示端",
+  "descriptionKey": "displayBuiltin.display3.description",
+  "defaultSize": {
+    "width": 1900,
+    "height": 600
+  },
+  "fixedSize": true,
+  "system": true,
+  "order": 30,
+  "capabilities": {
+    "sync": true,
+    "keyboard": true,
+    "recording": true,
+    "audio": true,
+    "formation": true,
+    "arcLayout": true
+  },
+  "notes": "main.js 运行时强制 1900x600。"
+}

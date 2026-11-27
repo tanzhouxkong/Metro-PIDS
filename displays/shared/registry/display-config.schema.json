@@ -1,0 +1,114 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "metro-pids/display-config.schema.json",
+  "title": "Metro-PIDS Display Config (manifest v1)",
+  "type": "object",
+  "required": ["id", "type", "name", "defaultSize"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "manifest 自描述用的 schema 路径，可选"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{1,63}$",
+      "description": "显示端唯一 ID，必须与所在目录名一致"
+    },
+    "type": {
+      "enum": ["legacy", "component", "url"],
+      "description": "legacy=现有独立 HTML 页面；component=由 DisplayHost 动态挂载的 Vue 组件；url=外部地址"
+    },
+    "entry": {
+      "type": "string",
+      "description": "legacy 类型必填：相对仓库根目录的 HTML 路径，例如 displays/display-1/display_window.html"
+    },
+    "component": {
+      "type": "string",
+      "description": "component 类型必填（与 componentRef 二选一）：相对本目录的 Vue 组件路径，例如 ./DisplayWindow.vue"
+    },
+    "componentRef": {
+      "type": "string",
+      "description": "component 类型可选（与 component 二选一）：引用内置显示端的组件，例如 display-1；用户 manifest 用它复用内置 .vue，不复制组件文件"
+    },
+    "url": {
+      "type": "string",
+      "description": "url 类型必填：外部显示端地址"
+    },
+    "name": {
+      "type": "string",
+      "description": "默认显示名称（无 i18n 键时使用）"
+    },
+    "nameKey": {
+      "type": "string",
+      "description": "i18n 名称键，优先于 name"
+    },
+    "description": {
+      "type": "string"
+    },
+    "descriptionKey": {
+      "type": "string"
+    },
+    "defaultSize": {
+      "type": "object",
+      "required": ["width", "height"],
+      "additionalProperties": false,
+      "properties": {
+        "width": { "type": "integer", "minimum": 100, "maximum": 16384 },
+        "height": { "type": "integer", "minimum": 100, "maximum": 16384 }
+      }
+    },
+    "fixedSize": {
+      "type": "boolean",
+      "default": false,
+      "description": "是否忽略调用方传入的尺寸，始终使用 defaultSize"
+    },
+    "selfManaged": {
+      "type": "boolean",
+      "default": false,
+      "description": "component 类型专用：组件自行处理 SYNC/快捷键/缩放（DisplayHost 只负责挂载，不注入 SDK、不套 1900x600 舞台）"
+    },
+    "system": {
+      "type": "boolean",
+      "default": false,
+      "description": "是否为系统显示端（不可删除/改名）"
+    },
+    "order": {
+      "type": "integer",
+      "description": "显示端列表排序权重，越小越靠前"
+    },
+    "origin": {
+      "enum": ["builtin", "user"],
+      "default": "builtin",
+      "description": "来源：builtin=仓库内置 manifest；user=userData 下的动态 manifest（打包后仍可创建）"
+    },
+    "notes": {
+      "type": "string",
+      "description": "给维护者看的备注，不参与运行时逻辑"
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "能力声明，用于文档/未来的 UI 能力开关；运行时不要依赖未声明的字段"
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "legacy" } } },
+      "then": { "required": ["entry"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "component" } } },
+      "then": {
+        "anyOf": [
+          { "required": ["component"] },
+          { "required": ["componentRef"] }
+        ]
+      }
+    },
+    {
+      "if": { "properties": { "type": { "const": "url" } } },
+      "then": { "required": ["url"] }
+    }
+  ]
+}

@@ -1,86 +1,20 @@
-// 判断站点是否因运营模式被跳过
-/**
- * 解析颜色标记文本，将 <color>文字</> 转换为带颜色的HTML
- * 支持颜色名称、十六进制、RGB格式
- * @param {string} text - 包含颜色标记的文本
- * @returns {string} - 转换后的HTML字符串
- */
-function parseColorMarkup(text) {
-  if (!text || typeof text !== 'string') return text;
-  
-  // 匹配 <color>文字</> 格式，支持颜色名称、十六进制、RGB
-  // 正则表达式：<([^>]+)>([^<]*)</>
-  const regex = /<([^>]+)>([^<]*)<\/>/g;
-  
-  let result = text;
-  let match;
-  
-  while ((match = regex.exec(text)) !== null) {
-    const colorValue = match[1].trim();
-    const content = match[2];
-    const fullMatch = match[0];
-    
-    // 验证颜色值是否有效
-    let isValidColor = false;
-    let cssColor = '';
-    
-    // 检查是否是有效的颜色名称（常见颜色）
-    const colorNames = {
-      'red': 'red', 'blue': 'blue', 'green': 'green', 'yellow': 'yellow',
-      'orange': 'orange', 'purple': 'purple', 'pink': 'pink', 'black': 'black',
-      'white': 'white', 'gray': 'gray', 'grey': 'grey', 'brown': 'brown',
-      'cyan': 'cyan', 'magenta': 'magenta', 'lime': 'lime', 'navy': 'navy',
-      'olive': 'olive', 'teal': 'teal', 'aqua': 'aqua', 'silver': 'silver',
-      'maroon': 'maroon', 'fuchsia': 'fuchsia'
-    };
-    
-    if (colorNames[colorValue.toLowerCase()]) {
-      isValidColor = true;
-      cssColor = colorNames[colorValue.toLowerCase()];
-    }
-    // 检查是否是十六进制颜色 (#fff, #ffffff, #FFF, #FFFFFF)
-    else if (/^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$/.test(colorValue)) {
-      isValidColor = true;
-      cssColor = colorValue;
-    }
-    // 检查是否是RGB格式 (rgb(255,0,0) 或 rgba(255,0,0,1))
-    else if (/^rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*(,\s*[\d.]+\s*)?\)$/.test(colorValue)) {
-      isValidColor = true;
-      cssColor = colorValue;
-    }
-    
-    if (isValidColor) {
-      // 转义HTML特殊字符
-      const escapedContent = content
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#039;');
-      
-      const coloredSpan = `<span style="color: ${cssColor};">${escapedContent}</span>`;
-      result = result.replace(fullMatch, coloredSpan);
-    }
-  }
-  
-  return result;
-}
+// 共享纯函数运行时：文本 / 颜色 / 键盘 / 几何工具
+// 已抽取到 displays/shared/runtime/，display-1 与 display-3 复用同一套实现。
+import {
+  parseColorMarkup,
+  escapeHtmlAttr,
+  shortenLineNameForTag
+} from '../shared/runtime/text.js';
+import { getContrastColor } from '../shared/runtime/color.js';
+import { normalizeKeyNameGlobal } from '../shared/runtime/keyboard.js';
+import { polarToCartesian } from '../shared/runtime/geometry.js';
 
-/** 换乘标签用线路简称：2号线→2，济阳线→济阳（参考实车小圆标只显示数字/名称） */
-function shortenLineNameForTag(name) {
-  if (!name || typeof name !== 'string') return name;
-  const s = String(name).trim();
-  if (s.endsWith('号线')) return s.slice(0, -2);
-  if (s.endsWith('线')) return s.slice(0, -1);
-  return s;
-}
-
-function escapeHtmlAttr(value) {
-  return String(value ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/"/g, '&quot;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+// HMR：display-1 是命令式建 DOM（initDisplayWindow），组件热替换不会重新执行初始化。
+// 逻辑文件变化时整页 reload 一次，避免出现“DOM 还在、动画/状态已经半失效”的假象。
+if (import.meta.hot) {
+  import.meta.hot.accept(() => {
+    window.location.reload();
+  });
 }
 
 function collectTransferArrowColors(st, appData, stationIdx = -1) {
@@ -97,14 +31,6 @@ function collectTransferArrowColors(st, appData, stationIdx = -1) {
   }
   // 去重并限制数量，防止小圆点内图形过密
   return Array.from(new Set(colors)).slice(0, 6);
-}
-
-function polarToCartesian(cx, cy, r, deg) {
-  const rad = (deg * Math.PI) / 180;
-  return {
-    x: cx + (r * Math.cos(rad)),
-    y: cy + (r * Math.sin(rad))
-  };
 }
 
 function buildTransferDotArrowHTML(st, appData, stationIdx = -1) {
@@ -707,6 +633,7 @@ const displayStyleSheet = `
 #display-app .h-next .val {
   position: relative;
   z-index: 1;
+  overflow: hidden;
 }
 #display-app .h-next .lbl {
     font-size: 36px;
@@ -715,6 +642,14 @@ const displayStyleSheet = `
     text-align: center;
     flex-shrink: 0;
     color: #000;
+}
+#display-app .h-next,
+#display-app .h-next .lbl,
+#display-app .h-next .val,
+#display-app .h-next .marquee-content {
+  outline: none !important;
+  -webkit-text-stroke: 0 transparent !important;
+  text-shadow: none !important;
 }
 #display-app .h-next .lbl .en {
     font-size: 12px;
@@ -836,10 +771,9 @@ const displayStyleSheet = `
 #display-app .track-arrow-current i { color: inherit; }
 #display-app .segment-arrow { color: #fff; }
 #display-app .segment-arrow-default { color: #fff; }
-/* 当前站→下一站段：纯白；双箭头沿站间整段平移（近当前站 → 近下一站，间距不变） */
+/* 当前站→下一站段：白色/红黄交替闪烁（恢复旧版行为；主题接近红色时用黄色） */
 #display-app .segment-arrow-current { 
-    color: #fff;
-    animation: none;
+    animation: arrow-white-yellow-blink 2s infinite;
 }
 /* 包装器 left 动画：整段站间平移；时长由 --arrow-slide-duration 随站间距略调 */
 #display-app .segment-arrow-pair-slide {
@@ -848,8 +782,23 @@ const displayStyleSheet = `
     animation: segment-arrow-slide-x var(--arrow-slide-duration, 3.2s) linear infinite;
 }
 @keyframes segment-arrow-slide-x {
-    from { left: var(--arrow-slide-start); }
-    to { left: var(--arrow-slide-end); }
+    /* 整组箭头同步淡入/淡出：
+       - 末端同时 opacity:0，避免“第一个箭头已被圆点挡住、后面的还没到”这种半个箭头组消失的观感
+       - 起点也做短淡入，避免 infinite 循环时从 0 直接跳到 1 的闪烁 */
+    0% {
+        left: var(--arrow-slide-start);
+        opacity: 0;
+    }
+    8% {
+        opacity: 1;
+    }
+    94% {
+        opacity: 1;
+    }
+    100% {
+        left: var(--arrow-slide-end);
+        opacity: 0;
+    }
 }
 /* 直线站间箭头：与 .track-double / .track-segment 一致 — top:50% + translateY(-50%)，中心对准线路条几何中心 */
 #display-app .segment-arrow-wrap {
@@ -861,18 +810,20 @@ const displayStyleSheet = `
 #display-app .segment-arrow-wrap.segment-arrow-dir-rev {
     transform: translate(-50%, -50%) rotate(180deg);
 }
-/* C 型：与直线/环线一致使用白色箭头 */
+/* C 型：默认箭头白色；当前段箭头恢复白/红黄闪烁 */
 #display-app .c-type-map-arrow .segment-arrow,
-#display-app .c-type-map-arrow .segment-arrow-default,
-#display-app .c-type-map-arrow .segment-arrow-current {
-    color: #fff !important;
+#display-app .c-type-map-arrow .segment-arrow-default {
+    color: #fff;
 }
-/* 环线箭头与直线 segment-arrow 一致：纯白、当前段不红闪（类名在 drawRing 中已改用 segment-arrow*） */
+#display-app .c-type-map-arrow .segment-arrow-current {
+    color: #fff;
+    animation: arrow-white-yellow-blink 2s infinite;
+}
+/* 环线箭头与直线 segment-arrow 一致：默认白色，当前段白/红黄闪烁 */
 #display-app .ring-arrow { color: #fff; }
 #display-app .ring-arrow-default { color: #fff; }
 #display-app .ring-arrow-current {
-    color: #fff;
-    animation: none;
+    animation: arrow-white-yellow-blink 2s infinite;
 }
 @keyframes arrow-white-yellow-blink {
     0%, 100% { color: #fff; }
@@ -2060,53 +2011,6 @@ function applyDisplay1Wallpaper(root, state) {
   root.style.setProperty('--display1-wallpaper-opacity', String(Math.max(0, Math.min(1, opacity))));
 }
 
-function normalizeKeyNameGlobal(name) {
-  if (!name) return name;
-  const s = String(name);
-  if (s === 'NumpadEnter') return 'Enter';
-  if (s === ' ' || s.toLowerCase() === 'spacebar') return 'Space';
-  if (/^space$/i.test(s)) return 'Space';
-  if (/^[a-zA-Z]$/.test(s)) return 'Key' + s.toUpperCase();
-  return s;
-}
-
-function getContrastColor(hex) {
-  if (!hex) return '#fff';
-  const shorthandRegex = /^#?([a-f\d])([a-f\d])([a-f\d])$/i;
-  hex = hex.replace(shorthandRegex, (m, r, g, b) => r + r + g + g + b + b);
-  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-  if (!result) return '#fff';
-  const r = parseInt(result[1], 16);
-  const g = parseInt(result[2], 16);
-  const b = parseInt(result[3], 16);
-  const yiq = ((r * 299) + (g * 587) + (b * 114)) / 1000;
-  return (yiq >= 128) ? '#000' : '#fff';
-}
-
-// 计算颜色的相对亮度（用于对比度计算）
-function getLuminance(hex) {
-  if (!hex) return 0;
-  const shorthandRegex = /^#?([a-f\d])([a-f\d])([a-f\d])$/i;
-  hex = hex.replace(shorthandRegex, (m, r, g, b) => r + r + g + g + b + b);
-  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-  if (!result) return 0;
-  const rgb = [parseInt(result[1], 16), parseInt(result[2], 16), parseInt(result[3], 16)];
-  const [r, g, b] = rgb.map(val => {
-    val = val / 255;
-    return val <= 0.03928 ? val / 12.92 : Math.pow((val + 0.055) / 1.055, 2.4);
-  });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-// 计算两个颜色的对比度比率
-function getContrastRatio(color1, color2) {
-  const lum1 = getLuminance(color1);
-  const lum2 = getLuminance(color2);
-  const lighter = Math.max(lum1, lum2);
-  const darker = Math.min(lum1, lum2);
-  return (lighter + 0.05) / (darker + 0.05);
-}
-
 // 自动检测首末站是否为暂缓车站，如果是则自动应用短交路逻辑
 export function autoApplyShortTurnIfNeeded(appData) {
   if (!appData || !appData.stations || !appData.stations.length) return;
@@ -2590,14 +2494,16 @@ function applyLinearNamePositionForBox(box, options = {}) {
       const enEl = infoBtm && infoBtm.querySelector ? infoBtm.querySelector('.en') : null;
       if (!infoBtm || !dot || !nameEl) return;
 
-      const nodeRect = node.getBoundingClientRect();
-      const dotRect = dot.getBoundingClientRect();
-      const infoRect = infoBtm.getBoundingClientRect();
+      // 用 offset 系列（布局坐标，不受父级 transform 缩放影响）计算，
+      // 避免整图缩放后 getBoundingClientRect 的缩放值被直接写进 CSS top，导致站名上移压到线路。
+      const infoWidth = infoBtm.offsetWidth;
+      const dotOffsetTop = dot.offsetTop;
+      const dotOffsetHeight = dot.offsetHeight;
+      const dotCenterXInNode = dot.offsetLeft + dot.offsetWidth / 2;
 
       // 期望：中文和英文的第一个字都在圆点下方一个固定 gap（同一高度）
-      const desiredTopInNode = dotRect.bottom - nodeRect.top + gap;
-      const dotCenterXInNode = (dotRect.left - nodeRect.left) + (dotRect.width / 2);
-      const desiredLeftInNode = dotCenterXInNode - (infoRect.width / 2);
+      const desiredTopInNode = dotOffsetTop + dotOffsetHeight + gap;
+      const desiredLeftInNode = dotCenterXInNode - (infoWidth / 2);
 
       // 直接设置 infoBtm 的顶部位置，确保 name 和 en 的顶部都在同一高度
       // 因为 infoBtm 是 flex column，justify-content: flex-start，所以 name 和 en 都会从顶部开始
@@ -2754,8 +2660,6 @@ function createStatusBar(root, options) {
   appName.style.cursor = 'move';
   inner.appendChild(appName);
 
-  // 直线/C型布局切换按钮已移除
-  
   // 检查是否在 Electron 环境中
   const isElectron = typeof window !== 'undefined' && window.electronAPI;
   const platform = isElectron && window.electronAPI.platform ? window.electronAPI.platform : 'unknown';
@@ -2986,7 +2890,9 @@ export function initDisplayWindow(rootElement) {
   }
   try {
     const pathname = window.location && window.location.pathname ? window.location.pathname : '';
-    if (typeof pathname === 'string' && pathname.includes('/display-1/')) {
+    // display.html?displayId=display-1 与旧的 /display-1/ 路径等价，保证 .display-1 样式类不丢
+    const displayIdParam = new URLSearchParams(window.location.search || '').get('displayId');
+    if ((typeof pathname === 'string' && pathname.includes('/display-1/')) || displayIdParam === 'display-1') {
       root.classList.add('display-1');
     }
   } catch (e) {
@@ -3005,10 +2911,12 @@ export function initDisplayWindow(rootElement) {
       layoutMode = 'linear';
     } else {
       // 按路径区分：display-1 默认直线，display-3 默认 C 型
+      // display.html?displayId=xxx 场景下路径是 /display.html，改用 displayId 参数判断
       const pathname = window.location && window.location.pathname ? window.location.pathname : '';
-      if (typeof pathname === 'string' && pathname.includes('/display-3/')) {
+      const displayIdParam = urlParams && urlParams.get('displayId');
+      if ((typeof pathname === 'string' && pathname.includes('/display-3/')) || displayIdParam === 'display-3') {
         layoutMode = 'c-type';
-      } else if (typeof pathname === 'string' && pathname.includes('/display-1/')) {
+      } else if ((typeof pathname === 'string' && pathname.includes('/display-1/')) || displayIdParam === 'display-1') {
         layoutMode = 'linear';
       }
     }
@@ -3516,6 +3424,54 @@ export function initDisplayWindow(rootElement) {
     return arrowBlinkColor;
   }
 
+  // 顶栏「下一站 ↔ 到达站」与主画面之间的切换动画（参考 metro-lcd-emu 的整屏切换感）
+  let lastScreenMode = null;
+  const playScreenSwitchAnimation = (mode, el, headerChanged = true) => {
+    if (!el || typeof el.animate !== 'function') return;
+    try {
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    } catch (e) {}
+    el.getAnimations().forEach((animation) => {
+      try { animation.cancel(); } catch (e) {}
+    });
+    const fromFrames = mode === 'arrival'
+      ? { opacity: 0, transform: 'translateY(52px)' }
+      : mode === 'welcome'
+        ? { opacity: 0, transform: 'scale(1.02)' }
+        : { opacity: 0, transform: 'translateY(-52px)' };
+    el.animate([
+      fromFrames,
+      { opacity: 1, transform: 'translateY(0)' }
+    ], {
+      duration: 560,
+      easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)'
+    });
+    // 顶栏卡片本身不动，只让卡片里的文字上下滑动；
+    // 不用 opacity，避免站名 marquee 重建时闪烁。
+    // 出发/到达站名相同（如终点站到站）时保持静止，不播放文字滑动。
+    const hNext = root.querySelector('.h-next');
+    if (hNext) {
+      const offset = mode === 'arrival' ? 18 : -18;
+      // 左侧「下一站/到达站」每次都滑动；站名文字只有站名变化时才滑动。
+      [
+        [hNext.querySelector('.lbl'), true],
+        [hNext.querySelector('.val'), headerChanged]
+      ].forEach(([el, shouldAnimate]) => {
+        if (!shouldAnimate || !el || typeof el.animate !== 'function') return;
+        el.getAnimations().forEach((animation) => {
+          try { animation.cancel(); } catch (e) {}
+        });
+        el.animate([
+          { transform: `translateY(${offset}px)` },
+          { transform: 'translateY(0)' }
+        ], {
+          duration: 460,
+          easing: 'cubic-bezier(0.22, 0.61, 0.36, 1)'
+        });
+      });
+    }
+  };
+
   const renderDisp = () => {
     if (!appData || !appData.stations || !appData.stations.length) return;
     const meta = appData.meta || {};
@@ -3569,6 +3525,14 @@ export function initDisplayWindow(rootElement) {
     const arrivalScreen = locateId('arrival-screen');
     const welcomeEndScreen = locateId('welcome-end-screen');
     const header = locate('.header');
+    const getHeaderStationText = () => {
+      const el = locateId('d-next-st');
+      return el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+    };
+    const headerStationBefore = getHeaderStationText();
+    const screenMode = rt.state === 2 ? 'welcome' : rt.state === 0 ? 'arrival' : 'normal';
+    const screenModeChanged = lastScreenMode !== null && lastScreenMode !== screenMode;
+    lastScreenMode = screenMode;
     
     // 欢迎结束页面（rt.state === 2）
     if (rt.state === 2) {
@@ -3581,6 +3545,7 @@ export function initDisplayWindow(rootElement) {
       if (welcomeEndScreen) {
         welcomeEndScreen.style.display = 'flex';
         renderWelcomeEndScreen(sts, meta);
+        if (screenModeChanged) playScreenSwitchAnimation('welcome', welcomeEndScreen);
       }
       return;
     }
@@ -3616,6 +3581,8 @@ export function initDisplayWindow(rootElement) {
       if (arrivalScreen) {
         arrivalScreen.style.display = 'flex';
         renderArrivalScreen(sts, meta);
+        const headerChanged = getHeaderStationText() !== headerStationBefore;
+        if (screenModeChanged) playScreenSwitchAnimation('arrival', arrivalScreen, headerChanged);
       }
       if (welcomeEndScreen) welcomeEndScreen.style.display = 'none';
     } else {
@@ -3626,6 +3593,8 @@ export function initDisplayWindow(rootElement) {
       if (header) header.style.display = 'flex';
       if (arrivalScreen) arrivalScreen.style.display = 'none';
       if (welcomeEndScreen) welcomeEndScreen.style.display = 'none';
+      const headerChanged = getHeaderStationText() !== headerStationBefore;
+      if (screenModeChanged) playScreenSwitchAnimation('normal', mapDiv, headerChanged);
     }
   };
 
@@ -3753,6 +3722,92 @@ export function initDisplayWindow(rootElement) {
     display1WallpaperState = loadDisplay1WallpaperState() || { dataUrl: '', opacity: 0.35 };
     applyDisplay1Wallpaper(root, display1WallpaperState);
   }
+
+  // 顶栏下一站/到达站 marquee：结构只创建一次，后续只替换文字。
+  // 之前每次切换都清空 nextStBox 再重建，容器宽高会重新测量，导致卡片轻微跳动。
+  const ensureHeaderMarquee = (nextStBox) => {
+    let wrapper = nextStBox.querySelector(':scope > .marquee-box');
+    let nameBox = wrapper ? wrapper.children[0] : null;
+    let enBox = wrapper ? wrapper.children[1] : null;
+    if (
+      wrapper && nameBox && enBox &&
+      nameBox.querySelector('.marquee-content') &&
+      enBox.querySelector('.marquee-content')
+    ) {
+      return {
+        wrapper,
+        nameBox,
+        enBox,
+        nameContent: nameBox.querySelector('.marquee-content'),
+        enContent: enBox.querySelector('.marquee-content')
+      };
+    }
+
+    nextStBox.innerHTML = '';
+    wrapper = document.createElement('div');
+    wrapper.className = 'marquee-box';
+    Object.assign(wrapper.style, {
+      width: '100%', maxWidth: '100%', minWidth: '0',
+      display: 'flex', flexDirection: 'column', alignItems: 'center',
+      overflow: 'hidden'
+    });
+
+    nameBox = document.createElement('div');
+    nameBox.className = 'marquee-box';
+    Object.assign(nameBox.style, {
+      width: '100%', maxWidth: '100%', minWidth: '0',
+      height: '40px', overflow: 'hidden', textAlign: 'center',
+      lineHeight: '1.12', paddingBottom: '2px',
+      fontSize: '36px', fontWeight: '900', color: '#000'
+    });
+    const nameContent = document.createElement('span');
+    nameContent.className = 'marquee-content';
+    nameBox.appendChild(nameContent);
+
+    enBox = document.createElement('div');
+    enBox.className = 'marquee-box';
+    Object.assign(enBox.style, {
+      width: '100%', maxWidth: '100%', minWidth: '0',
+      fontSize: '16px', fontWeight: 'bold', color: '#666',
+      overflow: 'hidden', lineHeight: '1.2',
+      paddingBottom: '2px', textAlign: 'center'
+    });
+    const enContent = document.createElement('span');
+    enContent.className = 'marquee-content';
+    enBox.appendChild(enContent);
+
+    wrapper.appendChild(nameBox);
+    wrapper.appendChild(enBox);
+    nextStBox.appendChild(wrapper);
+
+    return { wrapper, nameBox, enBox, nameContent, enContent };
+  };
+
+  const fitHeaderMarquee = (content, box, html, divisor) => {
+    content.classList.remove('scrolling');
+    content.style.animation = '';
+    content.style.removeProperty('--marquee-distance');
+    content.innerHTML = html;
+    requestAnimationFrame(() => {
+      if (content.offsetWidth > box.offsetWidth) {
+        const segmentW = content.offsetWidth;
+        const gapHtml = '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;';
+        content.innerHTML = `${html}${gapHtml}${html}`;
+        content.classList.add('scrolling');
+        const totalW = content.offsetWidth;
+        const shift = totalW - segmentW;
+        content.style.setProperty('--marquee-distance', `${shift}px`);
+        let dur = (shift + 50) / divisor;
+        if (dur < 3) dur = 3;
+        content.style.animationDuration = `${dur}s`;
+      }
+    });
+  };
+
+  const applyHeaderMarqueeText = (parts, nameHtml, enHtml) => {
+    fitHeaderMarquee(parts.nameContent, parts.nameBox, nameHtml, 50);
+    fitHeaderMarquee(parts.enContent, parts.enBox, enHtml, 40);
+  };
 
   const renderNormalScreen = (sts, meta) => {
     const lineEl = locateId('d-line-no');
@@ -4308,90 +4363,19 @@ export function initDisplayWindow(rootElement) {
       lastTopBarNextMarqueeInfo.stationKey !== currentStationKey ||
       lastTopBarNextMarqueeInfo.metaMode !== meta.mode ||
       lastTopBarNextMarqueeInfo.dirType !== meta.dirType ||
-      lastTopBarNextMarqueeInfo.isArriving !== isArriving ||
+      lastTopBarNextMarqueeInfo.cn !== (targetSt.name || '') ||
+      lastTopBarNextMarqueeInfo.en !== (targetSt.en || '') ||
       lastTopBarNextMarqueeInfo.isTerminal !== isTerminal ||
       forceRefreshByView;
 
     if (nextMarqueeNeedsUpdate) {
-      nextStBox.innerHTML = '';
-      const nWrapper = document.createElement('div');
-      nWrapper.className = 'marquee-box';
-      nWrapper.style.width = '100%';
-      nWrapper.style.maxWidth = '100%';
-      nWrapper.style.minWidth = '0';
-      nWrapper.style.display = 'flex';
-      nWrapper.style.flexDirection = 'column';
-      nWrapper.style.alignItems = 'center';
-      nWrapper.style.overflow = 'hidden';
-      const nNameBox = document.createElement('div');
-      nNameBox.className = 'marquee-box';
-      nNameBox.style.width = '100%';
-      nNameBox.style.maxWidth = '100%';
-      nNameBox.style.minWidth = '0';
-      nNameBox.style.height = '40px';
-      // 默认裁切，避免站名“撑满右侧”；若确实过长，setTimeout 里会开启滚动
-      nNameBox.style.overflow = 'hidden';
-      nNameBox.style.textAlign = 'center'; // 中文居中
-      nNameBox.style.lineHeight = '1.12';
-      nNameBox.style.paddingBottom = '2px';
-      const nNameContent = document.createElement('span');
-      nNameContent.className = 'marquee-content';
-      nNameContent.style.fontSize = '36px';
-      nNameContent.style.fontWeight = '900';
-      nNameContent.style.lineHeight = '1.1';
-      const parsedTargetName = parseColorMarkup(targetSt.name);
-      const parsedTargetEn = parseColorMarkup(targetSt.en);
-      nNameContent.innerHTML = parsedTargetName;
-      nNameBox.appendChild(nNameContent);
-      const nEnBox = document.createElement('div');
-      nEnBox.className = 'marquee-box';
-      nEnBox.style.width = '100%';
-      nEnBox.style.maxWidth = '100%';
-      nEnBox.style.minWidth = '0';
-      nEnBox.style.fontSize = '16px';
-      nEnBox.style.fontWeight = 'bold';
-      nEnBox.style.color = '#666';
-      // 默认裁切，避免英文过长时“占满右侧”；若确实过长，setTimeout 里会开启滚动
-      nEnBox.style.overflow = 'hidden';
-      nEnBox.style.lineHeight = '1.2';
-      nEnBox.style.paddingBottom = '2px';
-      nEnBox.style.textAlign = 'center';
-      const nEnContent = document.createElement('span');
-      nEnContent.className = 'marquee-content';
-      nEnContent.innerHTML = parsedTargetEn;
-      nEnBox.appendChild(nEnContent);
-      nWrapper.appendChild(nNameBox);
-      nWrapper.appendChild(nEnBox);
-      nextStBox.appendChild(nWrapper);
-      setTimeout(() => {
-        // 中英文分开处理：仅超出的那一行滚动
-        if (nNameContent.offsetWidth > nNameBox.offsetWidth) {
-          nNameBox.style.overflow = 'hidden';
-          const segmentW = nNameContent.offsetWidth;
-          const gapHtml = '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;';
-          nNameContent.innerHTML = `${parsedTargetName}${gapHtml}${parsedTargetName}`;
-          nNameContent.classList.add('scrolling');
-          const totalW = nNameContent.offsetWidth;
-          const shift = totalW - segmentW;
-          nNameContent.style.setProperty('--marquee-distance', `${shift}px`);
-          let dur = (shift + 50) / 50;
-          if (dur < 3) dur = 3;
-          nNameContent.style.animationDuration = `${dur}s`;
-        }
-        if (nEnContent.offsetWidth > nEnBox.offsetWidth) {
-          nEnBox.style.overflow = 'hidden';
-          const segmentW = nEnContent.offsetWidth;
-          const gapHtml = '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;';
-          nEnContent.innerHTML = `${parsedTargetEn}${gapHtml}${parsedTargetEn}`;
-          nEnContent.classList.add('scrolling');
-          const totalW = nEnContent.offsetWidth;
-          const shift = totalW - segmentW;
-          nEnContent.style.setProperty('--marquee-distance', `${shift}px`);
-          let dur = (shift + 50) / 40;
-          if (dur < 3) dur = 3;
-          nEnContent.style.animationDuration = `${dur}s`;
-        }
-      }, 0);
+      // 复用已存在的 marquee DOM，只替换文字；避免清空容器导致顶栏宽高重新测量而跳动
+      const parts = ensureHeaderMarquee(nextStBox);
+      applyHeaderMarqueeText(
+        parts,
+        parseColorMarkup(targetSt.name),
+        parseColorMarkup(targetSt.en)
+      );
 
       // 更新缓存
       lastTopBarNextMarqueeInfo.stationKey = currentStationKey;
@@ -4477,92 +4461,19 @@ export function initDisplayWindow(rootElement) {
         lastTopBarNextMarqueeInfo.stationKey !== currentStationKey ||
         lastTopBarNextMarqueeInfo.metaMode !== meta.mode ||
         lastTopBarNextMarqueeInfo.dirType !== meta.dirType ||
-        lastTopBarNextMarqueeInfo.isArriving !== true ||
+        lastTopBarNextMarqueeInfo.cn !== (st.name || '') ||
+        lastTopBarNextMarqueeInfo.en !== (st.en || '') ||
         lastTopBarNextMarqueeInfo.isTerminal !== isTerminal ||
         forceRefreshByView;
 
       if (shouldReRenderMarquee) {
-        // 更新站点名称显示
-        nextStBox.innerHTML = '';
-      const nWrapper = document.createElement('div');
-      nWrapper.className = 'marquee-box';
-      nWrapper.style.width = '100%';
-      nWrapper.style.maxWidth = '100%';
-      nWrapper.style.minWidth = '0';
-      nWrapper.style.display = 'flex';
-      nWrapper.style.flexDirection = 'column';
-      nWrapper.style.alignItems = 'center';
-      nWrapper.style.overflow = 'hidden';
-      const nNameBox = document.createElement('div');
-      nNameBox.className = 'marquee-box';
-      nNameBox.style.width = '100%';
-      nNameBox.style.maxWidth = '100%';
-      nNameBox.style.minWidth = '0';
-      nNameBox.style.height = '40px';
-      // 默认裁切，避免站名“撑满右侧”；若确实过长，setTimeout 里会开启滚动
-      nNameBox.style.overflow = 'hidden';
-      nNameBox.style.fontSize = '36px';
-      nNameBox.style.fontWeight = '900';
-      nNameBox.style.color = '#000';
-      nNameBox.style.lineHeight = '1.1';
-      nNameBox.style.textAlign = 'center'; // 中文居中
-      const nNameContent = document.createElement('span');
-      nNameContent.className = 'marquee-content';
-      const parsedName = parseColorMarkup(st.name);
-      nNameContent.innerHTML = parsedName;
-      nNameBox.appendChild(nNameContent);
-      const nEnBox = document.createElement('div');
-      nEnBox.className = 'marquee-box';
-      nEnBox.style.width = '100%';
-      nEnBox.style.maxWidth = '100%';
-      nEnBox.style.minWidth = '0';
-      nEnBox.style.fontSize = '16px';
-      nEnBox.style.fontWeight = 'bold';
-      nEnBox.style.color = '#666';
-      // 默认裁切，避免英文过长时“占满右侧”；若确实过长，setTimeout 里会开启滚动
-      nEnBox.style.overflow = 'hidden';
-      nEnBox.style.opacity = '0.9';
-      nEnBox.style.lineHeight = '1.2';
-      nEnBox.style.paddingBottom = '2px';
-      nEnBox.style.textAlign = 'center';
-      const nEnContent = document.createElement('span');
-      nEnContent.className = 'marquee-content';
-      const parsedEn = parseColorMarkup(st.en);
-      nEnContent.innerHTML = parsedEn;
-      nEnBox.appendChild(nEnContent);
-      nWrapper.appendChild(nNameBox);
-      nWrapper.appendChild(nEnBox);
-      nextStBox.appendChild(nWrapper);
-      
-      // 中英文分开处理：仅超出的那一行滚动
-      setTimeout(() => {
-        if (nNameContent.offsetWidth > nNameBox.offsetWidth) {
-          nNameBox.style.overflow = 'hidden';
-          const segmentW = nNameContent.offsetWidth;
-          const gapHtml = '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;';
-          nNameContent.innerHTML = `${parsedName}${gapHtml}${parsedName}`;
-          nNameContent.classList.add('scrolling');
-          const totalW = nNameContent.offsetWidth;
-          const shift = totalW - segmentW;
-          nNameContent.style.setProperty('--marquee-distance', `${shift}px`);
-          let dur = (shift + 50) / 50;
-          if (dur < 3) dur = 3;
-          nNameContent.style.animationDuration = `${dur}s`;
-        }
-        if (nEnContent.offsetWidth > nEnBox.offsetWidth) {
-          nEnBox.style.overflow = 'hidden';
-          const segmentW = nEnContent.offsetWidth;
-          const gapHtml = '&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;';
-          nEnContent.innerHTML = `${parsedEn}${gapHtml}${parsedEn}`;
-          nEnContent.classList.add('scrolling');
-          const totalW = nEnContent.offsetWidth;
-          const shift = totalW - segmentW;
-          nEnContent.style.setProperty('--marquee-distance', `${shift}px`);
-          let dur = (shift + 50) / 40;
-          if (dur < 3) dur = 3;
-          nEnContent.style.animationDuration = `${dur}s`;
-        }
-      }, 0);
+        // 复用 marquee DOM，只替换文字，避免到站/发车切换时重新测量造成跳动
+        const parts = ensureHeaderMarquee(nextStBox);
+        applyHeaderMarqueeText(
+          parts,
+          parseColorMarkup(st.name),
+          parseColorMarkup(st.en)
+        );
 
         // 更新缓存（仅当需要重建滚动时）
         lastTopBarNextMarqueeInfo.stationKey = currentStationKey;
@@ -4575,7 +4486,7 @@ export function initDisplayWindow(rootElement) {
         lastTopBarNextMarqueeInfo.asViewMode = asViewMode;
       }
     }
-    
+
     const doorCn = locateId('as-door-msg-cn');
     const doorEn = locateId('as-door-msg-en');
     const doorPanel = root.querySelector('.as-door-img.door-indicator');
@@ -4595,7 +4506,8 @@ export function initDisplayWindow(rootElement) {
     };
 
     // 到站页每次重绘都按当前方向重新计算，避免 5 秒轮播后退回切换前方向
-    const baseDoor = (st.door || st.dock || st._effectiveDoor || 'left');
+    // 注意：station.dock 表示“仅上行/仅下行/双向停靠”，不是开门侧，不能作为 door 的回退值。
+    const baseDoor = (st.door || st._effectiveDoor || 'left');
     const turnbackRaw = String(st.turnback ?? '').trim().toLowerCase();
     const turnbackType = (st.turnback === true || turnbackRaw === 'pre')
       ? 'pre'
@@ -4699,7 +4611,8 @@ export function initDisplayWindow(rootElement) {
           dirType: meta?.dirType || meta?.direction || '',
           turnback: st?.turnback,
           turnbackType,
-          stationDoor: st?.door || st?.dock || '',
+          stationDoor: st?.door || '',
+          stationDock: st?.dock || '',
           stationEffectiveDoor: st?._effectiveDoor || '',
           appliedFlip,
           computedEffectiveDoor: effectiveDoor,
@@ -5662,7 +5575,6 @@ export function initDisplayWindow(rootElement) {
   };
 
   const drawLinear = (c, sts, m) => {
-    
     c.innerHTML = '';
     c.className = 'btm-map map-l';
     // 若为 C 型布局则增加 paddingBottom 以容纳更多内容
@@ -6450,7 +6362,8 @@ export function initDisplayWindow(rootElement) {
         ];
 
         const isCurrSeg = (() => {
-          if (rt.state !== 1) return false;
+          // 箭头是装饰性动画：到站（state=0）时也保持当前区间滑动，
+          // 避免“停站后箭头突然静止”看起来像动画坏了。
           if (m.dirType === 'up' || m.dirType === 'outer') return segIndex === rt.idx;
           return segIndex === Math.max(rt.idx - 1, 0);
         })();
@@ -6465,7 +6378,8 @@ export function initDisplayWindow(rootElement) {
           centerStart = segEnd - halfGap - padPath;
           centerEnd = segStart + halfGap + padPath;
         }
-        const canSlideFull = isCurrSeg && Math.abs(centerEnd - centerStart) > 4;
+        // 所有区间箭头都保持流动；只有当前区间的箭头额外做红/黄闪烁。
+        const canSlideFull = Math.abs(centerEnd - centerStart) > 4;
 
         const tangentAngleAt = (dist) => {
           const t = Math.min(actualPerimeter, Math.max(0, dist));
@@ -6512,16 +6426,22 @@ export function initDisplayWindow(rootElement) {
           wrapper.appendChild(arrow);
           trackContainer.appendChild(wrapper);
 
-          const doAnim = canSlideFull
-            && pathDistFrom != null && pathDistTo != null
-            && Number.isFinite(pathDistFrom) && Number.isFinite(pathDistTo)
-            && Math.abs(pathDistTo - pathDistFrom) > 1;
+          // display-3 风格：C 型箭头静止，仅当前区间闪烁，不做位移动画
+          const doAnim = false;
 
           if (doAnim && typeof wrapper.animate === 'function') {
             const steps = 20;
             const offY = C3_TUNING.arrowOffsetY;
             const kfLeftTop = [];
             const kfRot = [];
+            // 两个箭头共享同一套透明度曲线：到达下一站圆点时整组一起淡出，
+            // 避免“前一个已被圆点挡住、后一个还露着”的半消失观感。
+            const arrowOpacityAt = (u) => {
+              if (u <= 0) return 0;
+              if (u < 0.08) return u / 0.08;
+              if (u > 0.94) return Math.max(0, (1 - u) / 0.06);
+              return 1;
+            };
             const tc0 = Math.min(actualPerimeter, Math.max(0, pathDistFrom));
             let prevRot = tangentAngleAt(tc0);
             for (let s = 0; s <= steps; s++) {
@@ -6532,7 +6452,8 @@ export function initDisplayWindow(rootElement) {
               kfLeftTop.push({
                 left: `${p.x}px`,
                 top: `${p.y + offY}px`,
-                offset: u
+                offset: u,
+                opacity: arrowOpacityAt(u)
               });
               const raw = tangentAngleAt(tc);
               const rot = s === 0 ? prevRot : unwrapAngleDeg(prevRot, raw);
@@ -6620,6 +6541,40 @@ export function initDisplayWindow(rootElement) {
         // 普通段：整段都可放箭头，使用固定间距（与直线布局一致）
         placeArrowsInRange(actualD1, actualD2, null, i);
       }
+
+      // 多站 C 型：站名是倾斜的，实际占用宽度比路径本身大，左右两端容易被裁掉。
+      // 这里按所有节点/站名的真实包围盒整体等比缩放，确保完整落在面板内。
+      const fitCTypeMapToPanel = () => {
+        try {
+          if (box.dataset.fitted === '1') return;
+          const boxRect = box.getBoundingClientRect();
+          let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+          const collect = (el) => {
+            const rect = el.getBoundingClientRect();
+            if (!rect.width && !rect.height) return;
+            minX = Math.min(minX, rect.left - boxRect.left);
+            maxX = Math.max(maxX, rect.right - boxRect.left);
+            minY = Math.min(minY, rect.top - boxRect.top);
+            maxY = Math.max(maxY, rect.bottom - boxRect.top);
+          };
+          box.querySelectorAll('.c-type-node, .c-type-node .info-btm, .c-type-node .info-top, .c-type-node .dot').forEach(collect);
+          if (!Number.isFinite(minX) || !Number.isFinite(maxX)) return;
+          const contentWidth = maxX - minX;
+          const contentHeight = maxY - minY;
+          const availableWidth = c.clientWidth || 1900;
+          const availableHeight = c.clientHeight || 360;
+          const fitScale = Math.min(1, availableWidth / Math.max(1, contentWidth), availableHeight / Math.max(1, contentHeight));
+          if (fitScale >= 0.995) return;
+          box.style.transformOrigin = '0 0';
+          box.style.transform = `translate(${-minX * fitScale}px, ${-minY * fitScale}px) scale(${fitScale})`;
+          box.dataset.fitted = '1';
+          c.style.overflow = 'hidden';
+        } catch (e) {
+          // ignore
+        }
+      };
+      fitCTypeMapToPanel();
+      requestAnimationFrame(fitCTypeMapToPanel);
 
       c.appendChild(box);
       return;
@@ -7213,13 +7168,11 @@ export function initDisplayWindow(rootElement) {
       const canSlideFullSegment = fullTravel > 4;
       const slideDurationSec = Math.min(6, Math.max(2.4, segW / 85));
       const isCurrSeg = (() => {
-        if (rt.state === 1) {
-          if (m.dirType === 'up' || m.dirType === 'outer') {
-            return i === rt.idx;
-          }
-          return i === rt.idx - 1;
+        // 到站（state=0）时也保持当前区间滑动，避免箭头突然静止
+        if (m.dirType === 'up' || m.dirType === 'outer') {
+          return i === rt.idx;
         }
-        return false;
+        return i === rt.idx - 1;
       })();
       // 改为两个箭头，以节点中间为中心对称分布
       // k = 0: 左箭头 (arrowCenter - spacing/2)
@@ -7232,14 +7185,8 @@ export function initDisplayWindow(rootElement) {
         // 计算箭头位置：第一个向左偏移 spacing/2，第二个向右偏移 spacing/2
         const offset = (k === 0) ? -currentArrowSpacing / 2 : currentArrowSpacing / 2;
         const baseLeft = arrowCenter + offset;
-        if (isCurrSeg && canSlideFullSegment) {
-          wrapper.style.setProperty('--arrow-slide-start', (pairStart + offset) + 'px');
-          wrapper.style.setProperty('--arrow-slide-end', (pairEnd + offset) + 'px');
-          wrapper.style.setProperty('--arrow-slide-duration', slideDurationSec.toFixed(2) + 's');
-          wrapper.classList.add('segment-arrow-pair-slide');
-        } else {
-          wrapper.style.left = baseLeft + 'px';
-        }
+        // display-3 风格：箭头静止，不做整段滑动；只有当前区间做红/黄闪烁。
+        wrapper.style.left = baseLeft + 'px';
         /* 线路条 z-index:0；箭头低于站点节点(z-index:5)，圆点压在箭头之上；垂直锚在圆点底缘见 .segment-arrow-wrap */
         wrapper.style.zIndex = '3';
         const arrow = document.createElement('div');
@@ -7254,8 +7201,60 @@ export function initDisplayWindow(rootElement) {
         box.appendChild(wrapper);
       }
     }
+    // 站数较多时，站间距会被压缩，但站名/标签仍用固定字号，容易互相压住。
+    // 按密度同步缩小站名、英文名和顶部标签，保持“名在圆点下方、标签在圆点上方”的相对定位。
+    const labelDensity = total > 27 ? Math.max(0.55, 27 / total) : 1;
+    if (labelDensity < 1) {
+      box.querySelectorAll('.l-node .name').forEach((el) => {
+        el.style.fontSize = `${Math.max(12, Math.round(26 * labelDensity))}px`;
+      });
+      box.querySelectorAll('.l-node .en').forEach((el) => {
+        el.style.fontSize = `${Math.max(8, Math.round(16 * labelDensity))}px`;
+      });
+      box.querySelectorAll('.l-node .info-top .x-tag, .l-node .info-top .defer').forEach((el) => {
+        el.style.fontSize = `${Math.max(7, Math.round(11 * labelDensity))}px`;
+        el.style.padding = '1px 3px';
+      });
+    }
+
+    // 多站线路：如果节点总宽度超过地图可视宽度，整体等比缩放，避免两端被裁掉/需要横向滚动。
+    // 参考 metro-lcd-emu 的做法：压缩到面板内，而不是让内容溢出。
+    const fitLinearMapToPanel = () => {
+      try {
+        if (box.dataset.fitted === '1') return;
+        const boxRect = box.getBoundingClientRect();
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        const collect = (el) => {
+          const rect = el.getBoundingClientRect();
+          if (!rect.width && !rect.height) return;
+          minX = Math.min(minX, rect.left - boxRect.left);
+          maxX = Math.max(maxX, rect.right - boxRect.left);
+          minY = Math.min(minY, rect.top - boxRect.top);
+          maxY = Math.max(maxY, rect.bottom - boxRect.top);
+        };
+        box.querySelectorAll('.l-node, .l-node .info-btm, .l-node .info-top, .l-node .dot, .node, .node .info-btm, .node .info-top, .node .dot').forEach(collect);
+        if (!Number.isFinite(minX) || !Number.isFinite(maxX)) return;
+        const contentWidth = maxX - minX;
+        const contentHeight = maxY - minY;
+        const availableWidth = c.clientWidth || 1900;
+        const availableHeight = c.clientHeight || 360;
+        const fitScale = Math.min(1, availableWidth / Math.max(1, contentWidth), availableHeight / Math.max(1, contentHeight));
+        if (fitScale >= 0.995) return;
+        box.style.transformOrigin = '0 0';
+        box.style.transform = `translate(${-minX * fitScale}px, ${-minY * fitScale}px) scale(${fitScale})`;
+        box.dataset.fitted = '1';
+        c.style.overflow = 'hidden';
+        c.scrollLeft = 0;
+      } catch (e) {
+        // ignore
+      }
+    };
+    fitLinearMapToPanel();
+    requestAnimationFrame(fitLinearMapToPanel);
+
     setTimeout(() => {
       try {
+        if (box.dataset.fitted === '1') return;
         // 确保 rt.idx 在有效范围内
         if (rt && rt.idx !== undefined && rt.idx >= 0 && rt.idx < sts.length) {
           const currentPos = getCurrentPosition(rt.idx);
@@ -7808,7 +7807,7 @@ export function initDisplayWindow(rootElement) {
           centerStart = d2 - halfGap - padPath;
           centerEnd = d1 + halfGap + padPath;
         }
-        const canSlide = isCurrentSeg && Math.abs(centerEnd - centerStart) > 4;
+        const canSlide = Math.abs(centerEnd - centerStart) > 4;
         const normDist = (x) => ((x % perimeter) + perimeter) % perimeter;
 
         const tangentAngleAtRing = (distU) => {
@@ -7828,9 +7827,8 @@ export function initDisplayWindow(rootElement) {
         };
 
         const appendRingArrow = (aDistMod, pathDistFrom, pathDistTo) => {
-          const useAnim = canSlide && pathDistFrom != null && pathDistTo != null
-            && Number.isFinite(pathDistFrom) && Number.isFinite(pathDistTo)
-            && Math.abs(pathDistTo - pathDistFrom) > 1;
+          // display-3 风格：环线箭头静止，仅当前区间闪烁
+          const useAnim = false;
           const t0 = useAnim ? normDist(pathDistFrom) : normDist(aDistMod);
           const ptArr = measurePath.getPointAtLength(t0);
           const angle0 = tangentAngleAtRing(t0);
@@ -7861,13 +7859,19 @@ export function initDisplayWindow(rootElement) {
             const steps = 20;
             const kfPos = [];
             const kfRot = [];
+            const arrowOpacityAt = (u) => {
+              if (u <= 0) return 0;
+              if (u < 0.08) return u / 0.08;
+              if (u > 0.94) return Math.max(0, (1 - u) / 0.06);
+              return 1;
+            };
             let prevRot = angle0;
             for (let s = 0; s <= steps; s++) {
               const u = s / steps;
               const d = pathDistFrom + (pathDistTo - pathDistFrom) * u;
               const tc = normDist(d);
               const p = measurePath.getPointAtLength(tc);
-              kfPos.push({ left: `${p.x}px`, top: `${p.y}px`, offset: u });
+              kfPos.push({ left: `${p.x}px`, top: `${p.y}px`, offset: u, opacity: arrowOpacityAt(u) });
               const raw = tangentAngleAtRing(d);
               const rot = s === 0 ? angle0 : unwrapAngleDeg(prevRot, raw);
               prevRot = rot;
@@ -7966,10 +7970,36 @@ export function initDisplayWindow(rootElement) {
     if (recorder && recorder.state !== 'inactive') recorder.stop();
   };
 
+  // SYNC 去重：主进程/WebSocket 会周期性推送同样的数据。
+  // 之前每次 SYNC 都重建整张线路图，会把箭头 CSS/WAAPI 动画不断重置，
+  // 看起来就像“箭头不动了”。只有数据/实时状态真的变化时才重绘。
+  let lastSyncAppDataJson = null;
+  let lastSyncRtIdx = null;
+  let lastSyncRtState = null;
+  const shouldRenderSync = (nextAppData, nextRt) => {
+    let json = null;
+    try {
+      json = JSON.stringify(nextAppData || null);
+    } catch (e) {
+      json = String(nextAppData);
+    }
+    const rtIdx = nextRt && Number.isFinite(Number(nextRt.idx)) ? Number(nextRt.idx) : null;
+    const rtState = nextRt && Number.isFinite(Number(nextRt.state)) ? Number(nextRt.state) : null;
+    const changed =
+      json !== lastSyncAppDataJson ||
+      rtIdx !== lastSyncRtIdx ||
+      rtState !== lastSyncRtState;
+    lastSyncAppDataJson = json;
+    lastSyncRtIdx = rtIdx;
+    lastSyncRtState = rtState;
+    return changed;
+  };
+
   const handleBroadcastMessage = (event) => {
     const data = event.data;
     if (!data || !data.t) return;
     if (data.t === 'SYNC') {
+      const syncChanged = shouldRenderSync(data.d, data.r || rt);
       appData = data.d;
       try {
         if (appData && appData.meta && data.settings && data.settings.display) {
@@ -8031,7 +8061,7 @@ export function initDisplayWindow(rootElement) {
       }
       // 更新换乘检测显示（需要当前 rt.state 以支持“下一站/到站”范围开关）
       updateXferCheck(xferCheckElement, appData, rt);
-      renderDisp();
+      if (syncChanged) renderDisp();
     }
     if (data.t === 'REC_START') {
       startRec(data.bps);
@@ -8044,6 +8074,7 @@ export function initDisplayWindow(rootElement) {
   const handleWindowMessage = (event) => {
     const data = event.data;
     if (!data || data.t !== 'SYNC') return;
+    const syncChanged = shouldRenderSync(data.d, data.r || rt);
     appData = data.d;
     try {
       if (appData && appData.meta && data.settings && data.settings.display) {
@@ -8070,7 +8101,6 @@ export function initDisplayWindow(rootElement) {
       if (preferredLayout !== layoutMode) {
         setLayoutModeAndRedraw(preferredLayout, () => {
           renderDisp();
-          refreshLayoutBtn();
         });
       }
     }
@@ -8097,7 +8127,7 @@ export function initDisplayWindow(rootElement) {
     }
     // 更新换乘检测显示（需要当前 rt.state 以支持“下一站/到站”范围开关）
     updateXferCheck(xferCheckElement, appData, rt);
-    renderDisp();
+    if (syncChanged) renderDisp();
   };
 
   const restoreSnapshot = () => {

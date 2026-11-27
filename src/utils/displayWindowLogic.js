@@ -2886,7 +2886,7 @@ export function initDisplayWindow(rootElement) {
     };
 
     // 到站页每次重绘都按当前方向重新计算一次，避免 5 秒轮播刷新后退回旧门方向
-    const baseDoor = (st.door || st.dock || st._effectiveDoor || 'left');
+    const baseDoor = (st.door || st._effectiveDoor || 'left');
     const turnbackRaw = String(st.turnback ?? '').trim().toLowerCase();
     const turnbackType = (st.turnback === true || turnbackRaw === 'pre')
       ? 'pre'

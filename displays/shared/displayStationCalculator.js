@@ -92,7 +92,8 @@ export function resolveEffectiveDoorForStation(station, options = {}) {
 
   const { meta = {} } = options;
 
-  const baseDoor = station.door || station.dock || 'left';
+  // dock 是“停靠方向限制”，不是开门侧
+  const baseDoor = station.door || 'left';
   const turnbackType = normalizeTurnbackType(station.turnback);
   if (turnbackType === 'none') return baseDoor;
   if (String(baseDoor || '').trim().toLowerCase() === 'both') return 'both';

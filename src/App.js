@@ -352,8 +352,9 @@ export default {
 
     const tryAdvanceNextShortcutSilent = async () => {
       if (isAtTerminal()) return false;
-      const advanced = next();
-      if (advanced === false) return false;
+      // 快捷键「下一站」应该直接前进一站并显示到达页；
+      // 之前调用 next() 只会在「到站/发车」之间切换一步，看起来像“下一步”而不是“下一站”。
+      move(getStep());
       return true;
     };
 

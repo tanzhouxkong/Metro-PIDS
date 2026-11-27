@@ -3,6 +3,7 @@ import vue from '@vitejs/plugin-vue'
 import { resolve } from 'path'
 import { copyFileSync, existsSync, mkdirSync, cpSync } from 'fs'
 import { join } from 'path'
+import { generateDisplayRegistry } from './scripts/generate-display-registry.mjs'
 
 const DEV_SERVER_PORT = Number(process.env.PIDS_DEV_SERVER_PORT || '5180')
 
@@ -147,6 +148,45 @@ const copyLocales = () => {
   }
 }
 
+// 确保显示端注册表产物与 manifest 同步：新增/修改 display.config.json 后无需手动执行脚本
+const ensureDisplayRegistry = () => {
+  let pending = null
+  const run = (reason) => {
+    if (pending) return pending
+    pending = Promise.resolve()
+      .then(() => generateDisplayRegistry({ root: __dirname }))
+      .then(() => {
+        console.log(`[display-registry] ✅ 已同步 displays/display-registry.json (${reason})`)
+      })
+      .catch((e) => {
+        console.error('[display-registry] ❌ 生成失败:', e && e.message ? e.message : e)
+        throw e
+      })
+      .finally(() => {
+        pending = null
+      })
+    return pending
+  }
+  return {
+    name: 'ensure-display-registry',
+    async configResolved() {
+      await run('configResolved')
+    },
+    async buildStart() {
+      await run('buildStart')
+    },
+    configureServer(server) {
+      const onChange = (file) => {
+        if (/display\.config\.json$/i.test(String(file))) {
+          void run('watcher')
+        }
+      }
+      server.watcher.on('change', onChange)
+      server.watcher.on('add', onChange)
+    }
+  }
+}
+
 export default defineConfig({
   // 主进程配置 - 支持热重启 🔥
   main: {
@@ -238,7 +278,8 @@ export default defineConfig({
         reactivityTransform: false
       }),
       copyAssets(),
-      copyLocales()
+      copyLocales(),
+      ensureDisplayRegistry()
     ],
     resolve: {
       // 使用带编译器的构建，以支持运行时 template 选项（开发环境）
@@ -278,6 +319,7 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, 'index.html'),
           display: resolve(__dirname, 'display_window.html'),
+          displayHost: resolve(__dirname, 'display.html'),
           lineManager: resolve(__dirname, 'line_manager_window.html'),
           devWindow: resolve(__dirname, 'dev_window.html'),
           electronAlert: resolve(__dirname, 'electron_alert.html'),
@@ -332,9 +374,11 @@ export default defineConfig({
         logOverride: { 'this-is-undefined-in-esm': 'silent' }
       }
     },
-    // ESBuild 配置：确保 ES6+ 代码被正确转译
+    // ESBuild 配置：Electron 32 的 Chromium 128 原生支持 ES2020+，不再降级到 ES2015。
+    // 注意：target 低于 es2020 时 esbuild 会把 import.meta 降级成 `const import_meta = {}`，
+    // 导致 Vue SFC 的 HMR 代码（import_meta.hot.on）在 dev 下报 undefined。
     esbuild: {
-      target: 'es2015', // 转译目标：ES2015（现代浏览器支持）
+      target: 'chrome128',
       // 移除 console 和 debugger（生产环境）
       drop: process.env.NODE_ENV === 'production' ? ['console', 'debugger'] : [],
       // 启用 tree-shaking

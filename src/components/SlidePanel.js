@@ -3894,12 +3894,12 @@ export default {
                     : {
                         // 仅显示器1支持这些开关
                         lineNameMerge: displayEdit.isDisplay1 ? displayEdit.lineNameMerge : undefined,
-                        layoutMode: displayEdit.isDisplay1 ? displayEdit.layoutMode : undefined,
+                        layoutMode: (displayEdit.isDisplay1 || displayEdit.isDisplay3) ? displayEdit.layoutMode : undefined,
                         // 仅显示器1：壁纸
                         wallpaperDataUrl: displayEdit.isDisplay1 ? displayEdit.wallpaperDataUrl : undefined,
                         wallpaperOpacity: displayEdit.isDisplay1 ? displayEdit.wallpaperOpacity : undefined,
                         showAllStations: displayEdit.isDisplay1 ? displayEdit.showAllStations : undefined,
-                        layoutMode: displayEdit.isDisplay1 ? displayEdit.layoutMode : undefined,
+                        layoutMode: (displayEdit.isDisplay1 || displayEdit.isDisplay3) ? displayEdit.layoutMode : undefined,
                         // 显示器3：出站页面显示时长（毫秒）+ 编组 / 当前车厢 / 虚拟位置
                         departDuration: displayEdit.isDisplay3
                             ? (Number.isFinite(Number(displayEdit.departDurationSeconds))
@@ -4003,12 +4003,12 @@ export default {
                 name, source, url, description,
                 // 仅显示器1支持这些开关
                 lineNameMerge: displayEdit.isDisplay1 ? displayEdit.lineNameMerge : undefined,
-                layoutMode: displayEdit.isDisplay1 ? displayEdit.layoutMode : undefined,
+                layoutMode: (displayEdit.isDisplay1 || displayEdit.isDisplay3) ? displayEdit.layoutMode : undefined,
                 // 仅显示器1：壁纸
                 wallpaperDataUrl: displayEdit.isDisplay1 ? displayEdit.wallpaperDataUrl : undefined,
                 wallpaperOpacity: displayEdit.isDisplay1 ? displayEdit.wallpaperOpacity : undefined,
                 showAllStations: displayEdit.isDisplay1 ? displayEdit.showAllStations : undefined,
-                layoutMode: displayEdit.isDisplay1 ? displayEdit.layoutMode : undefined,
+                layoutMode: (displayEdit.isDisplay1 || displayEdit.isDisplay3) ? displayEdit.layoutMode : undefined,
                 isDisplay1: displayEdit.isDisplay1,
                 display2UiVariant: displayEdit.isDisplay2 ? displayEdit.display2UiVariant : undefined,
                 nextStationDuration: displayEdit.isDisplay2 ? displayEdit.nextStationDurationSeconds * 1000 : undefined,
@@ -4314,7 +4314,7 @@ export default {
             });
         }
 
-        // 添加新显示端
+        // 添加新显示端：优先在 userData 创建动态 manifest（打包后也可用），失败时回退旧行为
         async function addNewDisplay() {
             // 兜底：新增前先补齐系统显示器，避免任何异常覆盖导致系统显示器“消失”
             settings.display.displays = normalizeDisplaysMap(settings.display.displays);
@@ -4323,6 +4323,87 @@ export default {
             const name = await promptUser('请输入显示端名称', `显示端 ${Object.keys(settings.display.displays).length + 1}`);
             if (!name) return;
 
+            const templateChoice = await promptUser('选择模板：1=主显示器 2=LCD弧形 3=在线 URL', '1');
+            if (templateChoice === null || templateChoice === undefined) return;
+            const templateMap = {
+                '1': 'display-1',
+                '2': 'display-3',
+                '3': 'url',
+                'display-1': 'display-1',
+                'display-3': 'display-3',
+                'url': 'url'
+            };
+            const templateId = templateMap[String(templateChoice).trim().toLowerCase()];
+            if (!templateId) {
+                await showMsg('无效的模板选择，请重新新建显示端');
+                return;
+            }
+
+            let url = '';
+            if (templateId === 'url') {
+                url = await promptUser('请输入在线显示端 URL（http/https）', '');
+                if (!url) {
+                    await showMsg('URL 不能为空，已取消新建');
+                    return;
+                }
+            }
+
+            let createError = '';
+            const displaysApi = (typeof window !== 'undefined' && window.electronAPI)
+                ? window.electronAPI.displays
+                : null;
+            if (displaysApi && typeof displaysApi.create === 'function') {
+                try {
+                    const result = await displaysApi.create({ name, templateId, url });
+                    if (result && result.ok && result.display && result.display.id) {
+                        const display = result.display;
+                        const isUrl = display.type === 'url';
+                        const width = Number(display.defaultSize && display.defaultSize.width) || 1900;
+                        const height = Number(display.defaultSize && display.defaultSize.height) || 600;
+                        const newDisplay = {
+                            id: display.id,
+                            name: display.name || name,
+                            source: isUrl ? 'online' : 'builtin',
+                            url: isUrl ? (display.url || url) : '',
+                            width,
+                            height,
+                            enabled: true,
+                            isSystem: false, // 用户添加的显示端不是系统显示器
+                            description: display.description || '用户自定义显示端'
+                        };
+
+                        // 使用 nextTick 确保状态更新的正确顺序
+                        await nextTick();
+
+                        // 同时更新设置和本地状态
+                        settings.display.displays[newDisplay.id] = newDisplay;
+                        settings.display.displays = normalizeDisplaysMap(settings.display.displays);
+                        displayState.displays = normalizeDisplaysMap(settings.display.displays);
+
+                        settings.display.currentDisplayId = newDisplay.id;
+                        displayState.currentDisplayId = newDisplay.id;
+
+                        saveSettings();
+
+                        if (ENABLE_SLIDE_LOG) console.log('[SlidePanel] 用户显示端已创建:', newDisplay.id, display);
+                        await showMsg(`显示端 "${name}" 已创建并设为当前活动显示端`);
+
+                        try {
+                            await window.electronAPI.openDisplay(width, height, newDisplay.id);
+                        } catch (openError) {
+                            console.warn('[SlidePanel] 打开新建显示端失败:', openError);
+                        }
+                        return;
+                    }
+                    createError = result && result.error ? String(result.error) : 'create-failed';
+                } catch (e) {
+                    createError = String(e && (e.message || e) || e);
+                }
+            } else {
+                createError = 'electron-api-unavailable';
+            }
+
+            // 回退：沿用旧行为，只创建本地 settings 条目
             const newId = `display-${Date.now()}`;
             const newDisplay = {
                 id: newId,
@@ -4335,22 +4416,23 @@ export default {
                 isSystem: false, // 用户添加的显示端不是系统显示器
                 description: '用户自定义显示端'
             };
-            
+
             // 使用 nextTick 确保状态更新的正确顺序
             await nextTick();
-            
+
             // 同时更新设置和本地状态
             settings.display.displays[newId] = newDisplay;
             settings.display.displays = normalizeDisplaysMap(settings.display.displays);
             displayState.displays = normalizeDisplaysMap(settings.display.displays);
-            
+
             settings.display.currentDisplayId = newId;
             displayState.currentDisplayId = newId;
-            
+
             saveSettings();
-            
-            if (ENABLE_SLIDE_LOG) console.log('[SlidePanel] 新显示端已添加:', newId, newDisplay);
-            await showMsg(`显示端 "${name}" 已添加并设为当前活动显示端`);
+
+            if (ENABLE_SLIDE_LOG) console.log('[SlidePanel] 新显示端已添加（本地设置条目回退）:', newId, newDisplay);
+            const failureHint = createError ? `\n动态创建失败：${createError}` : '';
+            await showMsg(`显示端 "${name}" 已添加并设为当前活动显示端。${failureHint}\n如需在仓库中创建真实显示端，可运行 npm run new:display。`);
         }
 
         // 编辑显示端（内部函数，供UI和API调用）
@@ -4371,6 +4453,9 @@ export default {
                         }
                         if (displayData.layoutMode !== undefined && (displayData.layoutMode === 'linear' || displayData.layoutMode === 'c-type')) {
                             display.layoutMode = displayData.layoutMode;
+                            if (displayId === 'display-3') {
+                                settings.display.display3LayoutMode = displayData.layoutMode;
+                            }
                         }
                             // 显示器1：壁纸
                             if (displayId === 'display-1') {
@@ -4426,6 +4511,9 @@ export default {
                         }
                         if (displayData.layoutMode !== undefined && (displayData.layoutMode === 'linear' || displayData.layoutMode === 'c-type')) {
                             display.layoutMode = displayData.layoutMode;
+                            if (displayId === 'display-3') {
+                                settings.display.display3LayoutMode = displayData.layoutMode;
+                            }
                         }
                     }
                     // 显示器1：壁纸
@@ -4586,6 +4674,23 @@ export default {
 
             if (!(await askUser(`确定要删除显示端 "${display.name}" 吗？`))) return;
 
+            // 用户显示端：连同 userData manifest 一起删除，避免重启后被注册表合并回来
+            let manifestRemoveError = '';
+            if (/^user-[a-z0-9-]+$/.test(displayId)
+                && typeof window !== 'undefined' && window.electronAPI && window.electronAPI.displays
+                && typeof window.electronAPI.displays.remove === 'function') {
+                try {
+                    const result = await window.electronAPI.displays.remove(displayId);
+                    if (!result || !result.ok) {
+                        if (!result || result.error !== 'not-found') {
+                            manifestRemoveError = (result && result.error) || 'remove-failed';
+                        }
+                    }
+                } catch (e) {
+                    manifestRemoveError = String(e && (e.message || e) || e);
+                }
+            }
+
             // 使用 nextTick 确保状态更新的正确顺序
             await nextTick();
 
@@ -4609,7 +4714,10 @@ export default {
             saveSettings();
             
             if (ENABLE_SLIDE_LOG) console.log('[SlidePanel] 显示端已删除:', displayId);
-            await showMsg(`显示端 "${display.name}" 已删除`);
+            const manifestHint = manifestRemoveError
+                ? `\n用户 manifest 删除失败（${manifestRemoveError}），重启后该显示端可能重新出现。`
+                : '';
+            await showMsg(`显示端 "${display.name}" 已删除${manifestHint}`);
         }
 
         // 打开所有启用的显示端

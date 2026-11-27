@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Metro PIDS - Display Host</title>
+  <link
+    rel="stylesheet"
+    href="./assets/fontawesome/css/all.min.css"
+    onerror="console.warn('[DisplayHost] Font Awesome 加载失败，启用本地备用图标'); var l=document.createElement('link'); l.rel='stylesheet'; l.href='./assets/local-icons.css'; document.head.appendChild(l);"
+  >
+  <style>
+    /* 通用宿主页面：只负责铺满窗口 + 提供挂载点
+       - 背景透明：selfManaged 显示端（如 display-1）自己控制背景，透明才能让 Mica/桌面透出
+       - component 舞台模式由 DisplayHost 组件自身提供深色背景 */
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      color: #e8eef7;
+      font-family: "Microsoft YaHei", "SimHei", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+    #display-root {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <div id="display-root"></div>
+  <script type="module" src="./src/display/displayEntry.ts"></script>
+</body>
+</html>

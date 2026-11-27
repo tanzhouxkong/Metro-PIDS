@@ -636,6 +636,19 @@
                                 </div>
                             </div>
                         </template>
+                        <template v-if="displayEdit.isDisplay3">
+                            <div class="se-display-option-row">
+                                <div class="se-display-option-text">
+                                    <div class="se-label" style="margin-bottom:4px;">C型开关</div>
+                                    <div class="se-display-option-desc">开启时底部线路图为 C 型，关闭时为直线</div>
+                                </div>
+                                <label class="se-toggle-wrap">
+                                    <input v-model="displayEdit.layoutMode" type="checkbox" class="se-toggle-input" true-value="c-type" false-value="linear">
+                                    <span class="se-toggle-track" :class="{ on: displayEdit.layoutMode === 'c-type' }"></span>
+                                    <span class="se-toggle-thumb" :class="{ on: displayEdit.layoutMode === 'c-type' }"></span>
+                                </label>
+                            </div>
+                        </template>
                         <template v-if="displayEdit.isDisplay2">
                             <div class="se-display-option-row">
                                 <div class="se-display-option-text">

@@ -65,7 +65,7 @@ export function useController() {
                                 stationName: afterStation?.name || beforeStation?.name || '',
                                 dirType: appDataToSend?.meta?.dirType || '',
                                 turnback: afterStation?.turnback ?? beforeStation?.turnback,
-                                baseDoor: beforeStation?.door || beforeStation?.dock || '',
+                                baseDoor: beforeStation?.door || '',
                                 sentEffectiveDoor: afterStation?._effectiveDoor || ''
                             })
                         }
