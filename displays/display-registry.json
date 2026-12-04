@@ -1,15 +1,17 @@
 {
   "version": 1,
-  "generatedAt": "2026-11-27T11:36:34.088Z",
+  "generatedAt": "2026-12-04T16:32:26.667Z",
   "generatedFrom": [
     "displays/display-1/display.config.json",
     "displays/display-2/display.config.json",
-    "displays/display-3/display.config.json"
+    "displays/display-3/display.config.json",
+    "displays/display-4/display.config.json"
   ],
   "order": [
     "display-1",
     "display-2",
-    "display-3"
+    "display-3",
+    "display-4"
   ],
   "displays": {
     "display-1": {
@@ -100,6 +102,35 @@
         "arcLayout": true
       },
       "notes": "main.js 运行时强制 1900x600。",
+      "selfManaged": false,
+      "origin": "builtin"
+    },
+    "display-4": {
+      "$schema": "../shared/registry/display-config.schema.json",
+      "id": "display-4",
+      "type": "component",
+      "component": "./DisplayWindow.vue",
+      "name": "四号屏（多 UI）",
+      "description": "多套 UI 可切换的综合显示端：到站看板 / 线路总览 / 左右分屏，复用 shared/components 共用组件。",
+      "defaultSize": {
+        "width": 1900,
+        "height": 600
+      },
+      "fixedSize": false,
+      "system": true,
+      "order": 40,
+      "capabilities": {
+        "sync": true,
+        "keyboard": true,
+        "uiVariants": [
+          "ui1",
+          "board",
+          "route",
+          "split"
+        ],
+        "themeAware": true
+      },
+      "notes": "由 display.html?displayId=display-4 挂载；键盘 1-4 切换 UI（1=UI 1.0 深圳风格），UI 1.0 内按 0 依次预览下一站/停靠站/线路全图，也可用 ?ui=ui1&screen=overview 指定；UI 选择写入 localStorage(mpids_display4_ui)。",
       "selfManaged": false,
       "origin": "builtin"
     }

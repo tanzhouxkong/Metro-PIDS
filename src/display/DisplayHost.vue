@@ -31,8 +31,8 @@
     <!-- 舞台：内容固定尺寸，按窗口等比缩放并居中 -->
     <div v-else class="host-viewport">
       <div class="host-stage" :style="stageStyle">
-        <!-- 约定：只向显示端组件传 appData 与 rtState（类型见 registry README） -->
-        <component :is="asyncComponent" :key="renderKey" :app-data="appData" :rt-state="rtState" />
+        <!-- 约定：只向显示端组件传 appData / rtState / displaySettings（类型见 registry README） -->
+        <component :is="asyncComponent" :key="renderKey" :app-data="appData" :rt-state="rtState" :display-settings="syncSettings" />
       </div>
     </div>
   </div>
@@ -116,7 +116,13 @@ const typeHint = computed(() => {
 
 // 显示数据：由主窗口通过 SYNC 消息推送
 const appData = ref<LineData | null>(null)
-const rtState = ref<RtState>({ idx: 0, state: 0 })
+// rtState 在 RtState 基础上扩展 page：
+//   page = 主窗口下发的“页面指令”（如 'route' 表示出站音频结束 → 切线路全图），
+//   空字符串表示无指令 / 指令已清除。
+type DisplayRtState = RtState & { page?: string }
+const rtState = ref<DisplayRtState>({ idx: 0, state: 0, page: '' })
+// 主窗口 SYNC 里携带的显示端设置（用于显示器4 的音频开关 + 时长等）
+const syncSettings = ref<Record<string, unknown> | null>(null)
 
 const scale = ref(1)
 
@@ -217,7 +223,8 @@ onErrorCaptured((err, _instance, info) => {
 interface DisplaySyncMessage {
   t?: string
   d?: unknown
-  r?: { idx?: unknown; state?: unknown }
+  r?: { idx?: unknown; state?: unknown; page?: unknown; page2?: unknown; page4?: unknown }
+  settings?: unknown
 }
 
 // createDisplaySdk 是 JS 模块，这里只声明宿主实际用到的能力（close/dispose 二选一）
@@ -239,10 +246,19 @@ let offTheme: (() => void) | null = null
 function handleMessage(msg: DisplaySyncMessage | null | undefined): void {
   if (!msg || msg.t !== 'SYNC') return
   appData.value = msg.d && typeof msg.d === 'object' ? (msg.d as LineData) : null
+  if (msg.settings && typeof msg.settings === 'object') {
+    syncSettings.value = msg.settings as Record<string, unknown>
+  }
   if (msg.r && typeof msg.r === 'object') {
+    // page 指令：优先取显示器4 专属字段 r.page4，其次兼容通用 r.page。
+    // 主窗口每次 SYNC 都会带上这两个字段（无指令时为空串），因此空串表示“清除指令”，
+    // 组件据此回到按 state/时长 的默认页；缺失则保留上一次的指令（兼容旧版主程序）。
+    const rawPage = msg.r.page4 !== undefined ? msg.r.page4 : msg.r.page
+    const nextPage = typeof rawPage === 'string' ? rawPage : ''
     rtState.value = {
       idx: typeof msg.r.idx === 'number' ? msg.r.idx : -1,
-      state: typeof msg.r.state === 'number' ? msg.r.state : 0
+      state: typeof msg.r.state === 'number' ? msg.r.state : 0,
+      page: nextPage
     }
   }
 }

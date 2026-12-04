@@ -3,6 +3,8 @@ import { useSettings } from './useSettings.js'
 import { cloneDisplayState } from '../utils/displayStateSerializer.js'
 import { applyThroughOperation } from '../utils/throughOperation.js'
 import { applyEffectiveDoorToStation } from '../utils/displayStationCalculator.js'
+import { getStationPage, clearStationPage, toStationToken } from './useDisplayAudioSwitch.js'
+import { lineHasStationAudio } from '../utils/stationAudioAvailability.js'
 
 export function useController() {
     const { state, bcPost } = usePidsState();
@@ -41,6 +43,33 @@ export function useController() {
         // 直接使用当前线路数据（贯通线路已在控制面板中合并完成）
         let appDataToSend = cloneDisplayState(state.appData);
         let rtToSend = cloneDisplayState(state.rt);
+        // 站点音频播放结束驱动的显示端切页指令（显示器4 / 显示器2 各自独立，互不干扰）。
+        // - r.page4：显示器4（component，DisplayHost 透传到 rtState.page）
+        // - r.page2：显示器2（legacy，JinanDisplay 直接读 r.page2）
+        // - r.page ：兼容字段（取两者中非空的一个）
+        // 空字符串表示“无指令 / 清除指令”，显示端据此回到自身的 state/时长逻辑。
+        // 与开关严格互斥：开关关闭时既不产生指令，也会清掉可能残留的旧指令。
+        if (rtToSend && typeof rtToSend === 'object') {
+            const displaySettings = (settings && typeof settings === 'object' && settings.display && typeof settings.display === 'object')
+                ? settings.display
+                : {};
+            const pageToken = toStationToken(rtToSend.idx, rtToSend.state);
+            let page4 = '';
+            let page2 = '';
+            if (displaySettings.display4AudioSwitch === true) {
+                page4 = getStationPage('display-4', pageToken) || '';
+            } else {
+                clearStationPage('display-4', { silent: true });
+            }
+            if (displaySettings.display2AudioSwitch === true) {
+                page2 = getStationPage('display-2', pageToken) || '';
+            } else {
+                clearStationPage('display-2', { silent: true });
+            }
+            rtToSend.page4 = page4;
+            rtToSend.page2 = page2;
+            rtToSend.page = page4 || page2;
+        }
         if (appDataToSend && typeof appDataToSend === 'object') {
             appDataToSend.meta = appDataToSend.meta && typeof appDataToSend.meta === 'object' ? appDataToSend.meta : {};
             appDataToSend.meta._lineFilePath = state.currentFilePath || '';
@@ -112,7 +141,18 @@ export function useController() {
                     // 显示器2：UI版本（classic/modern）
                     display2UiVariant: settings?.display?.display2UiVariant === 'modern' ? 'modern' : 'classic',
                     // 显示器2：下一站/到站白屏相关配置
-                    display2NextStationDuration: settings?.display?.display2NextStationDuration || 10000,
+                    display2NextStationDuration: settings?.display?.display2NextStationDuration ?? 10000,
+                    // 显示器2：到站白屏显示时长（毫秒）
+                    display2ArrivalDuration: settings?.display?.display2ArrivalDuration ?? 10000,
+                    // 显示器2：音频结束驱动切页开关（开启时忽略上面两个时长）
+                    display2AudioSwitch: settings?.display?.display2AudioSwitch === true,
+                    // 显示器4：下一站/停靠站页显示时长（毫秒）
+                    display4NextStationDuration: settings?.display?.display4NextStationDuration ?? 10000,
+                    display4ArrivalDuration: settings?.display?.display4ArrivalDuration ?? 10000,
+                    // 显示器4：音频结束驱动切页开关（开启时忽略时长）
+                    display4AudioSwitch: settings?.display?.display4AudioSwitch === true,
+                    // 当前线路是否有站点音频：没有音频时联动不生效，显示端自动回退到白屏时长
+                    audioAvailable: lineHasStationAudio(appDataToSend),
                     display2FooterLED: settings?.display?.display2FooterLED || '',
                     display2FooterWatermark: settings?.display?.display2FooterWatermark !== false,
                     // 显示器1/3：布局模式

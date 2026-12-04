@@ -41,6 +41,17 @@
       "isSystem": true,
       "description": "通用 LCD 弧形线路图显示端",
       "descriptionKey": "displayBuiltin.display3.description"
+    },
+    "display-4": {
+      "id": "display-4",
+      "name": "四号屏（多 UI）",
+      "source": "builtin",
+      "url": "",
+      "width": 1900,
+      "height": 600,
+      "enabled": true,
+      "isSystem": true,
+      "description": "多套 UI 可切换的综合显示端：到站看板 / 线路总览 / 左右分屏，复用 shared/components 共用组件。"
     }
   },
   "displayDefaults": {

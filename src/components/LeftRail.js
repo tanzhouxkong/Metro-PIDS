@@ -244,6 +244,13 @@ export default {
                         displayUrl = currentDisplayConfig.url;
                     } else if (currentDisplayConfig.id === 'display-1') {
                         displayUrl = displayWindowUrl; // 主显示器使用根目录的display_window.html
+                    } else if (currentDisplayConfig.type === 'component') {
+                        // component 显示端（如 display-4）没有 display_window.html，统一走 display.html 宿主
+                        try {
+                            displayUrl = new URL(`../../display.html?displayId=${encodeURIComponent(currentDisplayConfig.id)}`, import.meta.url).href;
+                        } catch (error) {
+                            displayUrl = `display.html?displayId=${encodeURIComponent(currentDisplayConfig.id)}`;
+                        }
                     } else {
                         // 其他显示器使用各自文件夹中的display_window.html
                         try {

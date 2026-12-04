@@ -49,6 +49,14 @@
     "display2UiVariantDesc": "「1.0」と「2.0」を切り替えられます",
     "nextStationDuration": "次の駅 / 到着 ページの表示時間",
     "nextStationDurationDesc": "「次の駅」白画面と「到着」白画面の表示時間（秒）",
+    "display2WhiteScreenAudioTitle": "ディスプレイ2 · 白画面と音声連動",
+    "display4WhiteScreenAudioTitle": "ディスプレイ4 · UI 1.0 白画面と音声連動",
+    "audioSwitchTitle": "音声の再生終了後に路線図へ自動で戻る",
+    "audioSwitchDesc": "オンにすると、駅の音声が再生終了した時点で路線全図に戻り、白画面の表示時間は無視されます。",
+    "nextStationWhiteDuration": "「次の駅」白画面の表示時間",
+    "arrivalWhiteDuration": "「到着」白画面の表示時間",
+    "whiteDurationDesc": "単位：秒（1～60秒）",
+    "audioSwitchDisableHint": "音声連動がオンのため、白画面の表示時間は無視されます。オフにすると編集できます。",
     "departDuration": "出発 ページの表示時間",
     "departDurationDesc": "列車が発車する際の案内ページ。「ご乗車ありがとうございます」や次の駅名などを表示します（秒）",
     "secondsUnit": "秒",
@@ -87,7 +95,10 @@
     "notifyStatusDesc": "{name} {status}",
     "statusEnabled": "有効",
     "statusDisabled": "無効",
-    "unnamedDisplay": "名称未設定の表示端末"
+    "unnamedDisplay": "名称未設定の表示端末",
+    "whiteScreenAudioTitle": "ホワイト画面と音声連動（ディスプレイ2 / 4）",
+    "audioSwitchNoAudio": "この路線に駅音声がありません",
+    "audioSwitchNoAudioHint": "この路線には駅音声がないため、音声連動は無効になり、ホワイト画面の時間で切り替わります。"
   },
   "displayBuiltin": {
     "display1": {
@@ -434,8 +445,8 @@
     "sortUpdatedDesc": "更新順",
     "sortNameAsc": "名前順",
     "searchSortRelevance": "関連順",
-    "folderPasteFailed": "フォルダーの貼り付けに失敗しました"
-    ,"selectFolderForNewLine": "新しい路線を作成するフォルダーを選択してください"
+    "folderPasteFailed": "フォルダーの貼り付けに失敗しました",
+    "selectFolderForNewLine": "新しい路線を作成するフォルダーを選択してください"
   },
   "colorPicker": {
     "title": "カラーピッカー",

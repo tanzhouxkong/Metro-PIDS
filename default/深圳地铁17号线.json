@@ -1,0 +1,184 @@
+{
+  "meta": {
+    "lineName": "17号线",
+    "lineNameEn": "Line 17",
+    "themeColor": "#EFC9D9",
+    "mode": "linear",
+    "dirType": "up",
+    "startIdx": 0,
+    "termIdx": 11,
+    "version": 7,
+    "serviceMode": "normal",
+    "terminus": {
+      "cn": "火车站",
+      "en": "Railway Station"
+    },
+    "formation": {
+      "cars": 6,
+      "current": 3,
+      "doorSide": "right"
+    },
+    "branch": {
+      "from": 0,
+      "color": "#9E9E9E",
+      "stations": [
+        { "name": "下李朗", "en": "Xialilang" },
+        { "name": "深朗", "en": "Shenlang" },
+        {
+          "name": "上李朗",
+          "en": "Shangliang",
+          "badge": { "label": "10", "color": "#9E9E9E" },
+          "note": "始发站"
+        }
+      ]
+    },
+    "loop": {
+      "from": 11,
+      "color": "#EFC9D9",
+      "stations": [
+        { "name": "火车站", "en": "Railway Station", "terminus": true },
+        {
+          "name": "嘉宾",
+          "en": "Jibin",
+          "xfer": [{ "line": "11号线", "color": "#7A4E2D" }]
+        },
+        {
+          "name": "老街",
+          "en": "Laojie",
+          "xfer": [
+            { "line": "11号线", "color": "#7A4E2D" },
+            { "line": "3号线", "color": "#1E9DC9" }
+          ]
+        }
+      ]
+    }
+  },
+  "stations": [
+    {
+      "name": "石芽岭",
+      "en": "Shiyaling",
+      "xfer": [{ "line": "14号线", "color": "#8A7D00" }],
+      "door": "right",
+      "skip": false,
+      "dock": "both",
+      "turnback": false,
+      "expressStop": false
+    },
+    {
+      "name": "丹竹头",
+      "en": "Danzhutou",
+      "xfer": [{ "line": "3号线", "color": "#1E9DC9" }],
+      "door": "right",
+      "skip": false,
+      "dock": "both",
+      "turnback": false,
+      "expressStop": false
+    },
+    {
+      "name": "南岭中心",
+      "en": "Nanling Center",
+      "xfer": [],
+      "door": "right",
+      "skip": false,
+      "dock": "both",
+      "turnback": false,
+      "expressStop": false
+    },
+    {
+      "name": "南岭",
+      "en": "Nanling",
+      "xfer": [],
+      "door": "right",
+      "skip": false,
+      "dock": "both",
+      "turnback": false,
+      "expressStop": false
+    },
+    {
+      "name": "求水山",
+      "en": "Qiushui Mountain",
+      "xfer": [],
+      "door": "right",
+      "skip": false,
+      "dock": "both",
+      "turnback": false,
+      "expressStop": false
+    },
+    {
+      "name": "百鸽笼",
+      "en": "Baigelong",
+      "xfer": [{ "line": "5号线", "color": "#7B4FA0" }],
+      "door": "right",
+      "skip": false,
+      "dock": "both",
+      "turnback": false,
+      "expressStop": false
+    },
+    {
+      "name": "罗岗",
+      "en": "Luogang",
+      "xfer": [],
+      "door": "right",
+      "skip": false,
+      "dock": "both",
+      "turnback": false,
+      "expressStop": false
+    },
+    {
+      "name": "章輋",
+      "en": "Zhangshe",
+      "xfer": [],
+      "door": "right",
+      "skip": false,
+      "dock": "both",
+      "turnback": false,
+      "expressStop": false
+    },
+    {
+      "name": "罗湖北",
+      "en": "Luohu North",
+      "xfer": [
+        { "line": "14号线", "color": "#8A7D00" },
+        { "line": "21号线", "color": "#E8B400" }
+      ],
+      "door": "right",
+      "skip": false,
+      "dock": "both",
+      "turnback": false,
+      "expressStop": false
+    },
+    {
+      "name": "笋岗北",
+      "en": "Sungang North",
+      "xfer": [],
+      "door": "right",
+      "skip": false,
+      "dock": "both",
+      "turnback": false,
+      "expressStop": false
+    },
+    {
+      "name": "笋岗",
+      "en": "Sungang",
+      "xfer": [{ "line": "7号线", "color": "#1B6FB5" }],
+      "door": "right",
+      "skip": false,
+      "dock": "both",
+      "turnback": false,
+      "expressStop": false
+    },
+    {
+      "name": "大塘龙",
+      "en": "Datanglong",
+      "xfer": [
+        { "line": "11号线", "color": "#7A4E2D" },
+        { "line": "3号线", "color": "#1E9DC9" }
+      ],
+      "door": "right",
+      "skip": false,
+      "dock": "both",
+      "turnback": false,
+      "expressStop": false
+    }
+  ]
+}

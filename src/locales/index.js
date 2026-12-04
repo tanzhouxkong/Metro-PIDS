@@ -4,6 +4,13 @@ import zhTW from './zh-TW.json'
 import en from './en.json'
 import ja from './ja.json'
 import ko from './ko.json'
+import { displayUi1 } from './displayUi1.js'
+
+// Display 4 · UI 1.0 的固定文案是中英双语同时显示的「显示端内容」，
+// 与界面语言无关：每种语言都合并同一份，避免切换语言后显示端缺键。
+function withDisplayUi1(messages) {
+  return { ...messages, displayUi1 }
+}
 
 function normalizeLocaleKey(input) {
   const raw = String(input || '').trim()
@@ -68,11 +75,11 @@ export const i18n = createI18n({
   missingWarn: false,
   fallbackWarn: false,
   messages: {
-    'zh-CN': zhCN,
-    'zh-TW': zhTW,
-    en,
-    ja,
-    ko
+    'zh-CN': withDisplayUi1(zhCN),
+    'zh-TW': withDisplayUi1(zhTW),
+    en: withDisplayUi1(en),
+    ja: withDisplayUi1(ja),
+    ko: withDisplayUi1(ko)
   }
 })
 

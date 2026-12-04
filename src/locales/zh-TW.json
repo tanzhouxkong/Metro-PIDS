@@ -49,6 +49,14 @@
     "display2UiVariantDesc": "可在「1.0」和「2.0」之間切換",
     "nextStationDuration": "下一站 / 到站 頁面顯示時間",
     "nextStationDurationDesc": "「下一站」白屏和「到站」白屏顯示時間（秒）",
+    "display2WhiteScreenAudioTitle": "顯示器2 · 白屏與音訊連動",
+    "display4WhiteScreenAudioTitle": "顯示器4 · UI 1.0 白屏與音訊連動",
+    "audioSwitchTitle": "音訊播放完畢自動切回路線圖",
+    "audioSwitchDesc": "開啟後，站點音訊播放完畢即切回路線全圖，不再依白屏時長計時",
+    "nextStationWhiteDuration": "「下一站」白屏顯示時長",
+    "arrivalWhiteDuration": "「到站」白屏顯示時長",
+    "whiteDurationDesc": "單位：秒，可設定 1–60 秒",
+    "audioSwitchDisableHint": "已開啟音訊連動，白屏時長將被忽略；關閉開關後可修改",
     "departDuration": "出站 頁面顯示時間",
     "departDurationDesc": "列車剛起步時的提示頁面，包含「歡迎搭乘」以及下一站名稱等（秒）",
     "secondsUnit": "秒",
@@ -87,7 +95,10 @@
     "notifyStatusDesc": "{name} {status}",
     "statusEnabled": "已啟用",
     "statusDisabled": "已停用",
-    "unnamedDisplay": "未命名顯示端"
+    "unnamedDisplay": "未命名顯示端",
+    "whiteScreenAudioTitle": "白屏與音頻聯動（顯示器2 / 顯示器4）",
+    "audioSwitchNoAudio": "當前線路沒有站點音頻",
+    "audioSwitchNoAudioHint": "當前線路沒有站點音頻：音頻聯動不會生效，將自動按白屏時長切換。"
   },
   "displayBuiltin": {
     "display1": {
@@ -442,8 +453,8 @@
     "sortUpdatedDesc": "按最新時間",
     "sortNameAsc": "按名稱",
     "searchSortRelevance": "按綜合排序",
-    "folderPasteFailed": "貼上資料夾失敗"
-    ,"selectFolderForNewLine": "請選擇用於新建路線的資料夾"
+    "folderPasteFailed": "貼上資料夾失敗",
+    "selectFolderForNewLine": "請選擇用於新建路線的資料夾"
   },
   "colorPicker": {
     "title": "取色",

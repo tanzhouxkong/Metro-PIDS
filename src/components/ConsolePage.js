@@ -6,6 +6,7 @@ import { usePidsState } from '../composables/usePidsState.js'
 import { useController } from '../composables/useController.js'
 import { useSettings } from '../composables/useSettings.js'
 import { useStationAudio } from '../composables/useStationAudio.js'
+import { useDisplayAudioSwitch } from '../composables/useDisplayAudioSwitch.js'
 import dialogService from '../utils/dialogService.js'
 import { applyThroughOperation as mergeThroughLines } from '../utils/throughOperation.js'
 import { DEFAULT_SETTINGS } from '../utils/defaults.js'
@@ -25,6 +26,13 @@ export default {
     const fileIO = useFileIO(pidsState)
     const { settings, saveSettings } = useSettings()
     const { playArrive, playDepart } = useStationAudio(pidsState)
+    // 站点音频播放结束 → 显示端切页（显示器4 / 显示器2）。
+    // 逻辑全在 composables/useDisplayAudioSwitch.js：这里只注入 settings / 运行态 / 广播回调。
+    const displayAudioSwitch = useDisplayAudioSwitch({
+        getSettings: () => settings,
+        getRt: () => pidsState.rt,
+        onChange: () => { try { sync() } catch (e) {} }
+    })
     const { t } = useI18n()
     const showShortTurnStartDropdown = ref(false)
     const showShortTurnEndDropdown = ref(false)
@@ -2088,6 +2096,8 @@ export default {
             recordingProgressUnsubscribe = null;
         }
         stopLineManagerSaveWatcher();
+        // 取消“音频结束 → 显示端切页”的事件订阅
+        try { displayAudioSwitch.dispose(); } catch (e) {}
     });
     
     // 监听线路切换，自动加载预设列表

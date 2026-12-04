@@ -7,6 +7,7 @@ import { useSettings } from '../composables/useSettings.js'
 import { useCloudConfig, CLOUD_API_BASE } from '../composables/useCloudConfig.js'
 import { useStationAudio } from '../composables/useStationAudio.js'
 import { DEFAULT_SETTINGS } from '../utils/defaults.js'
+import { lineHasStationAudio } from '../utils/stationAudioAvailability.js'
 import { createDisplaySdk } from '../utils/displaySdk.js'
 import dialogService from '../utils/dialogService.js'
 import { showNotification } from '../utils/notificationService.js'
@@ -52,6 +53,24 @@ export default {
     const isElectronRuntime = typeof navigator !== 'undefined' && /electron/i.test(navigator.userAgent || '');
     const { uiState, closePanel } = useUIState()
         const { state: pidsState, sync: syncState } = usePidsState()
+
+        // 白屏/音频联动：当前线路是否有站点音频（切换线路时自动重算）
+        const audioLinkLineHasAudio = computed(() => lineHasStationAudio(pidsState && pidsState.appData))
+        const setAudioLinkSwitch = (checked) => {
+            if (checked && !audioLinkLineHasAudio.value) {
+                try {
+                    showNotification(
+                        i18n.global.t('display.audioSwitchNoAudio'),
+                        i18n.global.t('display.audioSwitchNoAudioHint'),
+                        { tag: 'audio-link-no-audio', urgency: 'normal' }
+                    )
+                } catch (e) {}
+                return
+            }
+            settings.display.display2AudioSwitch = checked
+            settings.display.display4AudioSwitch = checked
+            saveSettings()
+        }
         const { next: controllerNext, sync, getStep } = useController()
         const { settings, saveSettings } = useSettings()
         const cloudConfig = useCloudConfig(CLOUD_API_BASE)
@@ -2264,8 +2283,11 @@ export default {
                 (lineData.meta && Number(lineData.meta.cloudAudioCount || 0) > 0) ||
                 (lineData.meta && lineData.meta.cloudAudioFiles && typeof lineData.meta.cloudAudioFiles === 'object' && Object.keys(lineData.meta.cloudAudioFiles).length > 0)
             );
+            // 列表接口为了瘦身会去掉 cloudAudioIndex；播放需要它才能直接定位音频对象，
+            // 所以即使有 cloudAudioCount 提示，也补拉一次完整线路拿索引（线路本体已经很小）。
+            const hasCloudAudioIndex = !!(lineData.meta && lineData.meta.cloudAudioIndex && typeof lineData.meta.cloudAudioIndex === 'object' && Object.keys(lineData.meta.cloudAudioIndex).length > 0);
 
-            if (!hasCloudAudioHint && lineName) {
+            if ((!hasCloudAudioHint || !hasCloudAudioIndex) && lineName) {
                 try {
                     const full = await cloudConfig.getRuntimeLine(lineName);
                     const fetched = full?.data || full?.line || null;
@@ -2288,13 +2310,16 @@ export default {
 
             try {
                 const cloudMap = effectiveLineData?.meta?.cloudAudioFiles;
-                const audioKeys = cloudMap && typeof cloudMap === 'object' ? Object.keys(cloudMap) : [];
+                const cloudIndex = effectiveLineData?.meta?.cloudAudioIndex;
+                const indexKeys = cloudIndex && typeof cloudIndex === 'object' ? Object.keys(cloudIndex) : [];
+                const audioKeys = cloudMap && typeof cloudMap === 'object' ? Object.keys(cloudMap) : indexKeys;
                 const source = effectiveLineData?.meta?.cloudAudioSource || 'unknown';
                 const shardCount = Number(effectiveLineData?.meta?.cloudAudioShardCount || 0);
                 console.log('[云控线路] 音频加载状态:', {
                     lineName: effectiveLineData?.meta?.lineName || lineName,
                     cloudAudioCount: audioKeys.length,
                     cloudAudioSource: source,
+                    audioStorage: effectiveLineData?.meta?.audioStorage || (indexKeys.length ? 'objects' : ''),
                     cloudAudioShardCount: shardCount,
                     sampleAudioPaths: audioKeys.slice(0, 8)
                 });
@@ -4496,6 +4521,7 @@ export default {
                         // 显示器2：更新"下一站"页面显示时长
                         if (displayData.nextStationDuration !== undefined) {
                             settings.display.display2NextStationDuration = displayData.nextStationDuration;
+                            settings.display.display4NextStationDuration = displayData.nextStationDuration;
                         }
                     }
                 } else {
@@ -4541,6 +4567,7 @@ export default {
                         }
                         if (displayData.nextStationDuration !== undefined) {
                             settings.display.display2NextStationDuration = displayData.nextStationDuration;
+                            settings.display.display4NextStationDuration = displayData.nextStationDuration;
                         }
                     }
                     // 显示器3：更新“出站页面显示时长”
@@ -4849,6 +4876,7 @@ export default {
             isPlaying, isPaused, nextIn, start, stop, togglePause,
             fileIO,
             pidsState,
+            audioLinkLineHasAudio, setAudioLinkSwitch,
             switchLine, switchLineByName, newLine, delLine, saveCfg, clearShortTurn, applyShortTurn,
             applyThroughOperation, clearThroughOperation,
             openLineManagerForThroughOperation, openLineManagerForSegment,

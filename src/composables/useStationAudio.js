@@ -6,6 +6,7 @@ import { calculateNextStationIndex } from '../utils/displayStationCalculator'
 import { collectPeerStationNamesForAudioMatch } from '../utils/stationAudioPeers.js'
 import { i18n } from '../locales/index.js'
 import { CLOUD_API_BASE } from './useCloudConfig.js'
+import { emitStationAudioEnd } from './stationAudioEvents.js'
 
 // 用于系统媒体控制面板（Windows/锁屏/全局媒体控制）。
 // 这里用 module-scope 状态，避免多次注册 action handler。
@@ -13,6 +14,7 @@ let __mediaSessionHandlersRegistered = false
 let __stationAudioInstanceSeq = 0
 const __cloudAudioBlobUrlCache = new Map() // key -> { url, usedAt }
 const __cloudAudioBlobUrlCacheLimit = 30
+const __cloudAudioPrefetchInflight = new Map() // key -> Promise（避免同一音频并发预取）
 const __localAudioBlobUrlCache = new Map() // absPath -> { url, usedAt }
 const __localAudioBlobUrlCacheLimit = 60
 
@@ -27,6 +29,45 @@ const __normalizeRuntimeLineName = (name) => {
     .replace(/<[^>]+>([^<]*)<\/>/g, '$1')
     .trim()
   return raw
+}
+
+const __cloudAudioCacheKey = (lineName, relativePath, version = '') => {
+  const ln = __normalizeRuntimeLineName(lineName)
+  const rel = __normalizeCloudAudioRelPath(relativePath).toLowerCase()
+  if (!ln || !rel) return ''
+  return version ? `${ln}::${rel}::v:${String(version)}` : `${ln}::${rel}`
+}
+
+const __buildCloudAudioPlaybackUrl = (lineName, relativePath, version = '') => {
+  const base = String(CLOUD_API_BASE || '').replace(/\/+$/, '')
+  const ln = __normalizeRuntimeLineName(lineName)
+  const rel = __normalizeCloudAudioRelPath(relativePath)
+  if (!base || !ln || !rel) return ''
+  const q = `path=${encodeURIComponent(rel)}${version ? `&v=${encodeURIComponent(String(version))}` : ''}`
+  return `${base}/runtime/lines/${encodeURIComponent(ln)}/audio?${q}`
+}
+
+/**
+ * 在线路 meta.cloudAudioIndex 中查找音频。
+ * 候选路径优先（含方言目录变体），避免仅按文件名匹配到其他语种。
+ */
+const __findCloudAudioIndexEntry = (index, candidates) => {
+  if (!index || typeof index !== 'object' || Array.isArray(index)) return null
+  const list = Array.isArray(candidates) ? candidates : [candidates]
+  let entries = null
+  for (const candidate of list) {
+    const rel = __normalizeCloudAudioRelPath(candidate)
+    if (!rel) continue
+    const direct = index[rel]
+    if (direct && typeof direct === 'object' && direct.key) return { path: rel, entry: direct }
+    if (!entries) entries = Object.entries(index)
+    const lower = rel.toLowerCase()
+    for (const [path, entry] of entries) {
+      if (!entry || typeof entry !== 'object' || !entry.key) continue
+      if (String(path).toLowerCase() === lower) return { path, entry }
+    }
+  }
+  return null
 }
 
 const __touchCloudAudioCache = (key) => {
@@ -104,19 +145,18 @@ const __fetchLocalAudioBlobUrl = async (absolutePath, mimeTypeHint = '') => {
   return objectUrl
 }
 
-const __fetchCloudAudioBlobUrl = async (lineName, relativePath) => {
+const __fetchCloudAudioBlobUrl = async (lineName, relativePath, version = '') => {
   const ln = __normalizeRuntimeLineName(lineName)
   const rel = __normalizeCloudAudioRelPath(relativePath)
   if (!ln || !rel) return ''
-  const cacheKey = `${ln}::${rel.toLowerCase()}`
-  const cached = __cloudAudioBlobUrlCache.get(cacheKey)
+  const cacheKey = __cloudAudioCacheKey(ln, rel, version)
+  const cached = cacheKey ? __cloudAudioBlobUrlCache.get(cacheKey) : null
   if (cached?.url) {
     __touchCloudAudioCache(cacheKey)
     return cached.url
   }
-  const base = String(CLOUD_API_BASE || '').replace(/\/+$/, '')
-  if (!base) return ''
-  const url = `${base}/runtime/lines/${encodeURIComponent(ln)}/audio?path=${encodeURIComponent(rel)}`
+  const url = __buildCloudAudioPlaybackUrl(ln, rel, version)
+  if (!url) return ''
   const res = await fetch(url, {
     method: 'GET',
     headers: { Accept: 'audio/*,application/octet-stream;q=0.9,*/*;q=0.8' }
@@ -125,8 +165,41 @@ const __fetchCloudAudioBlobUrl = async (lineName, relativePath) => {
   const blob = await res.blob()
   if (!blob || !blob.size) return ''
   const objectUrl = URL.createObjectURL(blob)
-  __setCloudAudioBlobCache(cacheKey, objectUrl)
+  if (cacheKey) __setCloudAudioBlobCache(cacheKey, objectUrl)
   return objectUrl
+}
+
+const __peekCloudAudioBlobUrl = (lineName, relativePath, version = '') => {
+  const cacheKey = __cloudAudioCacheKey(lineName, relativePath, version)
+  if (!cacheKey) return ''
+  const cached = __cloudAudioBlobUrlCache.get(cacheKey)
+  if (!cached?.url) return ''
+  __touchCloudAudioCache(cacheKey)
+  return cached.url
+}
+
+/**
+ * 预取（预约下载）单条云端音频：不阻塞当前播报，供下一条播报直接命中缓存。
+ */
+const __prefetchCloudAudioBlobUrl = (lineName, relativePath, version = '') => {
+  const cacheKey = __cloudAudioCacheKey(lineName, relativePath, version)
+  if (!cacheKey) return null
+  if (__cloudAudioBlobUrlCache.has(cacheKey)) {
+    __touchCloudAudioCache(cacheKey)
+    return null
+  }
+  const inflight = __cloudAudioPrefetchInflight.get(cacheKey)
+  if (inflight) return inflight
+  const task = (async () => {
+    try {
+      await __fetchCloudAudioBlobUrl(lineName, relativePath, version)
+    } catch (e) {
+    } finally {
+      __cloudAudioPrefetchInflight.delete(cacheKey)
+    }
+  })()
+  __cloudAudioPrefetchInflight.set(cacheKey, task)
+  return task
 }
 
 const __findCloudAudioByStationName = async (lineName, stationName, opts = {}) => {
@@ -637,6 +710,25 @@ export function useStationAudio(state) {
     await Promise.resolve()
   }
 
+  /**
+   * 一次进/出站播放队列“真正播完”后广播事件（供显示端切页使用）。
+   * 以下情况不广播，避免误报：
+   *   - 会话已被新的一次进/出站、abortPlayback、stopForMediaPanel 打断（sessionId 不再匹配）；
+   *   - 用户通过系统媒体面板暂停（pausedByMedia=true，队列只是暂时停住）。
+   * @param {'arrive'|'depart'} type
+   * @param {number} idx
+   * @param {number} sessionId 本次播放会话 id
+   */
+  const notifyStationAudioEnd = (type, idx, sessionId) => {
+    if (sessionId !== playSessionId) return
+    if (pausedByMedia) return
+    try {
+      emitStationAudioEnd({ type, idx, sessionId })
+    } catch (e) {
+      audioDiagLog('warn', '[useStationAudio][notifyStationAudioEnd][failed]', String(e && e.message ? e.message : e))
+    }
+  }
+
   // “暂停”仅用于系统媒体面板：停止当前串行队列，但把卡片保留为 paused 状态。
   // 由于这里无法从“暂停点”继续播放，之后点击系统 Play 会从“最后一次进/出站”重新开始。
   const pauseForMediaPanel = async () => {
@@ -1141,7 +1233,9 @@ export function useStationAudio(state) {
       const lineFilePath = getLineDirOrFilePath()
       const hasLocalResolver = typeof window !== 'undefined' && typeof window?.electronAPI?.lines?.findAudioByStationName === 'function' && !!lineFilePath
       const runtimeLineName = cleanLineName(state?.appData?.meta?.lineName || '')
-      const cloudAudioAvailable = !!(state?.appData?.meta?.cloudAudioAvailable || Number(state?.appData?.meta?.cloudAudioCount || 0) > 0)
+      const audioIndexForLine = state?.appData?.meta?.cloudAudioIndex
+      const hasCloudAudioIndex = !!(audioIndexForLine && typeof audioIndexForLine === 'object' && Object.keys(audioIndexForLine).length > 0)
+      const cloudAudioAvailable = hasCloudAudioIndex || !!(state?.appData?.meta?.cloudAudioAvailable || Number(state?.appData?.meta?.cloudAudioCount || 0) > 0)
       const hasCloudResolver = !!runtimeLineName && cloudAudioAvailable
       const cloudMode = __getDynamicAudioCloudMode()
       const allowLocalResolver = hasLocalResolver && cloudMode !== 'cloud-only'
@@ -1321,7 +1415,8 @@ export function useStationAudio(state) {
   }
 
   // 解析音频相对路径为可播放 URL 与绝对路径
-  const resolveAudioSource = async (lineFilePath, item) => {
+  const resolveAudioSource = async (lineFilePath, item, options = {}) => {
+    const prefetchOnly = options?.prefetch === true
     if (!item || !item.path) return null
     const rawPath = String(item.path || '').trim()
     if (!rawPath) return null
@@ -1356,14 +1451,34 @@ export function useStationAudio(state) {
         const fallbackFilePath = (res.path || '').replace(/\\/g, '/')
         const url = res.playableUrl || ('file:///' + encodeURI(fallbackFilePath))
         const absolutePath = res.path || ''
+        if (prefetchOnly && absolutePath) {
+          try { await __fetchLocalAudioBlobUrl(absolutePath) } catch (e) {}
+        }
         return { url, absolutePath, relativePath: rel }
       }
     }
 
-    // 云控线路：优先按需流式获取单条音频，避免把 cloudAudioFiles 全量留在前端内存中
+    // 云控线路：优先按需获取单条音频，避免把 cloudAudioFiles 全量留在前端内存中
     const runtimeLineName = cleanLineName(state?.appData?.meta?.lineName || '')
-    const cloudAudioAvailable = !!(state?.appData?.meta?.cloudAudioAvailable || Number(state?.appData?.meta?.cloudAudioCount || 0) > 0)
+    const audioIndex = state?.appData?.meta?.cloudAudioIndex
+    const hasCloudAudioIndex = !!(audioIndex && typeof audioIndex === 'object' && Object.keys(audioIndex).length > 0)
+    const cloudAudioAvailable = hasCloudAudioIndex || !!(state?.appData?.meta?.cloudAudioAvailable || Number(state?.appData?.meta?.cloudAudioCount || 0) > 0)
     if (runtimeLineName && cloudAudioAvailable) {
+      // 新格式：meta.cloudAudioIndex 直接给出音频对象，命中时无需逐个候选探测（少几轮网络往返）
+      const indexHit = __findCloudAudioIndexEntry(audioIndex, resolveCandidates)
+      if (indexHit) {
+        const version = String(indexHit.entry?.hash || '')
+        // 已经预取过：直接用 blob，起播零等待
+        const cachedUrl = __peekCloudAudioBlobUrl(runtimeLineName, indexHit.path, version)
+        if (cachedUrl) return { url: cachedUrl, absolutePath: '', relativePath: indexHit.path }
+        if (prefetchOnly) {
+          await __prefetchCloudAudioBlobUrl(runtimeLineName, indexHit.path, version)
+          const prefetchedUrl = __peekCloudAudioBlobUrl(runtimeLineName, indexHit.path, version)
+          if (prefetchedUrl) return { url: prefetchedUrl, absolutePath: '', relativePath: indexHit.path }
+        }
+        const directUrl = __buildCloudAudioPlaybackUrl(runtimeLineName, indexHit.path, version)
+        if (directUrl) return { url: directUrl, absolutePath: '', relativePath: indexHit.path }
+      }
       for (const rel of resolveCandidates) {
         try {
           const streamUrl = await __fetchCloudAudioBlobUrl(runtimeLineName, rel)
@@ -1745,7 +1860,25 @@ export function useStationAudio(state) {
     const lineFilePath = getLineDirOrFilePath()
     if (typeof window === 'undefined') return
 
-    for (const raw of list) {
+    // 预取队列里「下一条」的音频：当前这条播报期间就把下一条下载好，
+    // 云端线路的下一条播报可以直接命中缓存，避免每次都等完整下载。
+    const prefetchPlaylistItem = (fromIndex) => {
+      const nextIndex = fromIndex + 1
+      if (nextIndex < 0 || nextIndex >= list.length) return
+      const nextRaw = list[nextIndex]
+      void (async () => {
+        try {
+          if (sessionId !== playSessionId) return
+          const nextItem = await resolvePlaceholderItem(nextRaw, dir, ctx)
+          if (!nextItem || !nextItem.path) return
+          if (sessionId !== playSessionId) return
+          await resolveAudioSource(lineFilePath, nextItem, { prefetch: true })
+        } catch (e) {}
+      })()
+    }
+
+    for (let listIndex = 0; listIndex < list.length; listIndex++) {
+      const raw = list[listIndex]
       if (sessionId !== playSessionId) {
         endedBy = 'session-changed'
         if (dynDebug) {
@@ -1806,6 +1939,9 @@ export function useStationAudio(state) {
           stopCurrentPlayback()
           return
         }
+
+        // 当前这条开始播放的同时，后台准备下一条（云端线路预取到 blob 缓存）
+        prefetchPlaylistItem(listIndex)
 
         if (sessionId === playSessionId && dynDebug) {
           audioDiagLog('warn', '[useStationAudio][playList][resolved-item]', {
@@ -1897,11 +2033,14 @@ export function useStationAudio(state) {
     if (!sa || typeof sa !== 'object') {
       setPlaybackState('none')
       clearActiveControllerIfSelf()
+      // 该站没有音频配置：视为“队列播完”，避免显示端在音频开关开启时永远停在进/出站页
+      notifyStationAudioEnd('arrive', idx, sessionId)
       return
     }
     if (!hasAnyPlayableAudioConfig(sa, meta)) {
       setPlaybackState('none')
       clearActiveControllerIfSelf()
+      notifyStationAudioEnd('arrive', idx, sessionId)
       return
     }
 
@@ -1947,7 +2086,15 @@ export function useStationAudio(state) {
       currentIdx: idx
     })
     if (dialectOrderedList.length) {
-      ;(async () => { await playList(sessionId, dir, dialectOrderedList, { currentIdx: idx, stations, meta, appData: state.appData, listKind: 'dialectOrderedList', forArrive: true }) })()
+      ;(async () => {
+        try {
+          await playList(sessionId, dir, dialectOrderedList, { currentIdx: idx, stations, meta, appData: state.appData, listKind: 'dialectOrderedList', forArrive: true })
+        } finally {
+          notifyStationAudioEnd('arrive', idx, sessionId)
+        }
+      })().catch((e) => {
+        audioDiagLog('warn', '[useStationAudio][playArrive][dialectOrderedList][failed]', String(e && e.message ? e.message : e))
+      })
       return
     }
 
@@ -2013,10 +2160,17 @@ export function useStationAudio(state) {
       ? getFilteredList(effectiveList, serviceMode, isShortTurn, null, stations, meta, dir, idx, 'endList')
       : []
     ;(async () => {
-      if (idx === startIdx && welcomeList.length) await playList(sessionId, dir, welcomeList, { currentIdx: idx, stations, meta, appData: state.appData, listKind: 'welcomeList', forArrive: true })
-      await playList(sessionId, dir, arriveList, { currentIdx: idx, stations, meta, appData: state.appData, listKind: 'arriveList', forArrive: true })
-      if (idx === termIdx && endList.length) await playList(sessionId, dir, endList, { currentIdx: idx, stations, meta, appData: state.appData, listKind: 'endList', forArrive: true })
-    })()
+      try {
+        if (idx === startIdx && welcomeList.length) await playList(sessionId, dir, welcomeList, { currentIdx: idx, stations, meta, appData: state.appData, listKind: 'welcomeList', forArrive: true })
+        await playList(sessionId, dir, arriveList, { currentIdx: idx, stations, meta, appData: state.appData, listKind: 'arriveList', forArrive: true })
+        if (idx === termIdx && endList.length) await playList(sessionId, dir, endList, { currentIdx: idx, stations, meta, appData: state.appData, listKind: 'endList', forArrive: true })
+      } finally {
+        // 欢迎语 + 进站 + 终到 全部播完（或确认无音频可播）才算一次 arrive 结束
+        notifyStationAudioEnd('arrive', idx, sessionId)
+      }
+    })().catch((e) => {
+      audioDiagLog('warn', '[useStationAudio][playArrive][failed]', String(e && e.message ? e.message : e))
+    })
   }
 
   // 出站播放：筛选列表并串行播放
@@ -2047,11 +2201,14 @@ export function useStationAudio(state) {
     if (!sa || typeof sa !== 'object') {
       setPlaybackState('none')
       clearActiveControllerIfSelf()
+      // 该站没有音频配置：视为“队列播完”，避免显示端在音频开关开启时永远停在进/出站页
+      notifyStationAudioEnd('depart', idx, sessionId)
       return
     }
     if (!hasAnyPlayableAudioConfig(sa, meta)) {
       setPlaybackState('none')
       clearActiveControllerIfSelf()
+      notifyStationAudioEnd('depart', idx, sessionId)
       return
     }
 
@@ -2095,7 +2252,15 @@ export function useStationAudio(state) {
       currentIdx: idx
     })
     if (dialectOrderedList.length) {
-      ;(async () => { await playList(sessionId, dir, dialectOrderedList, { currentIdx: idx, stations, meta, appData: state.appData, listKind: 'dialectOrderedList', forArrive: false }) })()
+      ;(async () => {
+        try {
+          await playList(sessionId, dir, dialectOrderedList, { currentIdx: idx, stations, meta, appData: state.appData, listKind: 'dialectOrderedList', forArrive: false })
+        } finally {
+          notifyStationAudioEnd('depart', idx, sessionId)
+        }
+      })().catch((e) => {
+        audioDiagLog('warn', '[useStationAudio][playDepart][dialectOrderedList][failed]', String(e && e.message ? e.message : e))
+      })
       return
     }
 
@@ -2156,7 +2321,19 @@ export function useStationAudio(state) {
       : []
 
     if (departList.length) {
-      ;(async () => { await playList(sessionId, dir, departList, { currentIdx: idx, stations, meta, appData: state.appData, listKind: 'departList', forArrive: false }) })()
+      ;(async () => {
+        try {
+          await playList(sessionId, dir, departList, { currentIdx: idx, stations, meta, appData: state.appData, listKind: 'departList', forArrive: false })
+        } finally {
+          notifyStationAudioEnd('depart', idx, sessionId)
+        }
+      })().catch((e) => {
+        audioDiagLog('warn', '[useStationAudio][playDepart][failed]', String(e && e.message ? e.message : e))
+      })
+    } else {
+      // 有音频配置但没有任何条目可播：同样视为“队列已播完”，
+      // 否则音频开关开启时显示端会一直停在出站（下一站）页。
+      notifyStationAudioEnd('depart', idx, sessionId)
     }
   }
 

@@ -49,6 +49,14 @@
     "display2UiVariantDesc": "Switch between “1.0” and “2.0”.",
     "nextStationDuration": "Next Station / Arrival Page Display Duration",
     "nextStationDurationDesc": "Display duration (in seconds) for the “Next Station” white screen and the “Arrival” white screen.",
+    "display2WhiteScreenAudioTitle": "Display 2 · White Screen & Audio Linkage",
+    "display4WhiteScreenAudioTitle": "Display 4 · UI 1.0 White Screen & Audio Linkage",
+    "audioSwitchTitle": "Switch back to the route map when audio ends",
+    "audioSwitchDesc": "When enabled, the display returns to the full route map as soon as station audio finishes, ignoring the white-screen durations.",
+    "nextStationWhiteDuration": "“Next Station” white-screen duration",
+    "arrivalWhiteDuration": "“Arrival” white-screen duration",
+    "whiteDurationDesc": "Unit: seconds, range 1–60 s",
+    "audioSwitchDisableHint": "Audio linkage is on, so white-screen durations are ignored. Turn it off to edit them.",
     "departDuration": "Departure Page Display Duration",
     "departDurationDesc": "Display duration (in seconds) for the information page shown when the train just departs, including “Thank you for riding” and the next station name.",
     "secondsUnit": "sec",
@@ -87,7 +95,10 @@
     "notifyStatusDesc": "{name} {status}",
     "statusEnabled": "enabled",
     "statusDisabled": "disabled",
-    "unnamedDisplay": "Unnamed display"
+    "unnamedDisplay": "Unnamed display",
+    "whiteScreenAudioTitle": "White Screen & Audio Linkage (Display 2 / Display 4)",
+    "audioSwitchNoAudio": "No station audio on this line",
+    "audioSwitchNoAudioHint": "This line has no station audio: audio linkage is inactive and white-screen timing will be used."
   },
   "displayBuiltin": {
     "display1": {
@@ -442,8 +453,8 @@
     "sortUpdatedDesc": "Latest First",
     "sortNameAsc": "Name",
     "searchSortRelevance": "Relevance",
-    "folderPasteFailed": "Failed to paste folder"
-    ,"selectFolderForNewLine": "Select a folder for the new line"
+    "folderPasteFailed": "Failed to paste folder",
+    "selectFolderForNewLine": "Select a folder for the new line"
   },
   "colorPicker": {
     "title": "Color Picker",

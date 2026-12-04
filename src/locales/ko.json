@@ -49,6 +49,14 @@
     "display2UiVariantDesc": "\"1.0\"과 \"2.0\" 사이를 전환할 수 있습니다",
     "nextStationDuration": "다음역 / 도착 페이지 표시 시간",
     "nextStationDurationDesc": "\"다음역\" 흰색 화면과 \"도착\" 흰색 화면 표시 시간(초)",
+    "display2WhiteScreenAudioTitle": "디스플레이2 · 흰색 화면 및 오디오 연동",
+    "display4WhiteScreenAudioTitle": "디스플레이4 · UI 1.0 흰색 화면 및 오디오 연동",
+    "audioSwitchTitle": "오디오 재생 완료 후 노선도로 자동 전환",
+    "audioSwitchDesc": "켜면 역 오디오 재생이 끝나는 즉시 전체 노선도로 전환되며, 흰색 화면 표시 시간은 무시됩니다.",
+    "nextStationWhiteDuration": "「다음역」 흰색 화면 표시 시간",
+    "arrivalWhiteDuration": "「도착」 흰색 화면 표시 시간",
+    "whiteDurationDesc": "단위: 초, 1–60초 설정 가능",
+    "audioSwitchDisableHint": "오디오 연동이 켜져 있어 흰색 화면 표시 시간이 무시됩니다. 끄면 수정할 수 있습니다.",
     "departDuration": "출발 페이지 표시 시간",
     "departDurationDesc": "열차가 막 출발할 때의 안내 페이지입니다. \"탑승해 주셔서 감사합니다\" 및 다음 역 이름 등을 포함합니다(초)",
     "secondsUnit": "초",
@@ -87,7 +95,10 @@
     "notifyStatusDesc": "{name} {status}",
     "statusEnabled": "활성화됨",
     "statusDisabled": "비활성화됨",
-    "unnamedDisplay": "이름 없는 디스플레이 단말"
+    "unnamedDisplay": "이름 없는 디스플레이 단말",
+    "whiteScreenAudioTitle": "흰색 화면 및 오디오 연동 (디스플레이 2 / 4)",
+    "audioSwitchNoAudio": "이 노선에는 역 오디오가 없습니다",
+    "audioSwitchNoAudioHint": "이 노선에는 역 오디오가 없어 오디오 연동이 비활성화되고 흰색 화면 시간으로 전환됩니다."
   },
   "displayBuiltin": {
     "display1": {
@@ -434,8 +445,8 @@
     "sortUpdatedDesc": "최신순",
     "sortNameAsc": "이름순",
     "searchSortRelevance": "관련도순",
-    "folderPasteFailed": "폴더 붙여넣기에 실패했습니다"
-    ,"selectFolderForNewLine": "새 노선을 만들 폴더를 선택하세요"
+    "folderPasteFailed": "폴더 붙여넣기에 실패했습니다",
+    "selectFolderForNewLine": "새 노선을 만들 폴더를 선택하세요"
   },
   "colorPicker": {
     "title": "색상 선택",

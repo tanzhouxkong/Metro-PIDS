@@ -117,7 +117,11 @@ export const useSettingsStore = defineStore('settings', () => {
           enabled: true,
           isSystem: def.system === true,
           description: def.description || '',
-          descriptionKey: def.descriptionKey || ''
+          descriptionKey: def.descriptionKey || '',
+          // 记录 manifest 类型：浏览器预览（window.open）时 component 显示端要走
+          // display.html?displayId=xxx，而不是不存在的 displays/<id>/display_window.html
+          type: def.type || 'legacy',
+          selfManaged: def.selfManaged === true
         }
       }
     } catch (e) {
@@ -128,6 +132,50 @@ export const useSettingsStore = defineStore('settings', () => {
     }
     if (display.display2NextStationDuration === undefined) {
       display.display2NextStationDuration = DEFAULT_SETTINGS.display.display2NextStationDuration ?? 10000
+    }
+    if (display.display2ArrivalDuration === undefined) {
+      display.display2ArrivalDuration = DEFAULT_SETTINGS.display.display2ArrivalDuration ?? 10000
+    }
+    if (display.display2AudioSwitch === undefined) {
+      display.display2AudioSwitch = DEFAULT_SETTINGS.display.display2AudioSwitch === true
+    }
+    if (display.display4NextStationDuration === undefined) {
+      display.display4NextStationDuration = DEFAULT_SETTINGS.display.display4NextStationDuration ?? 10000
+    }
+    if (display.display4ArrivalDuration === undefined) {
+      display.display4ArrivalDuration = DEFAULT_SETTINGS.display.display4ArrivalDuration ?? 10000
+    }
+    if (display.display4AudioSwitch === undefined) {
+      display.display4AudioSwitch = DEFAULT_SETTINGS.display.display4AudioSwitch === true
+    }
+    // 白屏/音频联动在控制台只有一个开关：显示器2、显示器4 始终使用同一组开关与时长
+    const audioLinkOn = display.display2AudioSwitch === true || display.display4AudioSwitch === true
+    display.display2AudioSwitch = audioLinkOn
+    display.display4AudioSwitch = audioLinkOn
+    const pickDuration = (primary: unknown, secondary: unknown, fallback: number): number => {
+      const a = Number(primary)
+      if (Number.isFinite(a) && a > 0) return a
+      const b = Number(secondary)
+      if (Number.isFinite(b) && b > 0) return b
+      return fallback
+    }
+    const sharedNextDuration = pickDuration(
+      display.display2NextStationDuration,
+      display.display4NextStationDuration,
+      DEFAULT_SETTINGS.display.display2NextStationDuration ?? 10000
+    )
+    const sharedArrivalDuration = pickDuration(
+      display.display2ArrivalDuration,
+      display.display4ArrivalDuration,
+      DEFAULT_SETTINGS.display.display2ArrivalDuration ?? 10000
+    )
+    display.display2NextStationDuration = sharedNextDuration
+    display.display4NextStationDuration = sharedNextDuration
+    display.display2ArrivalDuration = sharedArrivalDuration
+    display.display4ArrivalDuration = sharedArrivalDuration
+    // 显示器4 是内置系统显示端：始终标记为系统项，避免被当作可删除的普通显示端
+    if (display.displays['display-4']) {
+      display.displays['display-4'].isSystem = true
     }
   }
 

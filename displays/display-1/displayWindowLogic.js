@@ -8,6 +8,7 @@ import {
 import { getContrastColor } from '../shared/runtime/color.js';
 import { normalizeKeyNameGlobal } from '../shared/runtime/keyboard.js';
 import { polarToCartesian } from '../shared/runtime/geometry.js';
+import { createDisplayTitleBar } from '../shared/components/createTitleBar.js';
 
 // HMR：display-1 是命令式建 DOM（initDisplayWindow），组件热替换不会重新执行初始化。
 // 逻辑文件变化时整页 reload 一次，避免出现“DOM 还在、动画/状态已经半失效”的假象。
@@ -406,50 +407,8 @@ const displayStyleSheet = `
   position: relative;
   z-index: 1;
 }
-#display-statusbar {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 35px;
-  display: flex;
-  align-items: center;
-  background: rgba(0,0,0,0.02);
-  z-index: 9998;
-  pointer-events: auto;
-  -webkit-app-region: drag;
-  cursor: move;
-}
-#display-statusbar-inner {
-  width: 100%;
-  max-width: 1900px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  padding: 0 20px;
-}
-#display-statusbar .win-btn {
-  width:56px; height:24px; display:flex; align-items:center; justify-content:center; cursor:pointer; color:var(--text); background:transparent; border-radius:4px;
-}
-#display-statusbar .win-btn.close { color: var(--win-close-color, #ff4d4d); }
-#display-statusbar .app-name {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding-left: 12px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text, #333);
-  user-select: none;
-  -webkit-app-region: drag;
-  cursor: move;
-  flex: 1;
-}
-#display-statusbar .app-name span,
-#display-statusbar .app-name i {
-  -webkit-app-region: no-drag;
-  pointer-events: none;
-}
+/* 状态栏（任务栏）样式：统一由 displays/shared/components/titleBarStyles.js 注入，
+   Vue 组件 DisplayTitleBar.vue 与原生工厂 createTitleBar.js 共用，display-1 这里不再重复定义。 */
 
 /* display-1 wallpaper rendering (arrival + welcome-end only) */
 #display-app.display-1.display1-wallpaper-enabled #arrival-screen,
@@ -2629,55 +2588,17 @@ function createWarningMessage(root) {
   return warning;
 }
 
-// 创建状态栏（窗口控制按钮）
+// 创建状态栏（无边框窗口的拖动条）
+// 标记与样式已抽到 displays/shared/components/createTitleBar.js，
+// 与 Vue 版 DisplayTitleBar.vue 共用同一份 CSS；新显示端直接复用组件即可，不再复制这段 DOM。
 function createStatusBar(root, options) {
-  const opts = options || {};
-
-  // 检查是否已存在状态栏
-  const existing = root.querySelector('#display-statusbar');
-  if (existing) {
-    return existing;
-  }
-  
-  const statusbar = document.createElement('div');
-  statusbar.id = 'display-statusbar';
-  // 整个状态栏允许拖动窗口
-  statusbar.style.webkitAppRegion = 'drag';
-  statusbar.style.cursor = 'move';
-  
-  const inner = document.createElement('div');
-  inner.id = 'display-statusbar-inner';
-  // inner 容器也允许拖动
-  inner.style.webkitAppRegion = 'drag';
-  inner.style.cursor = 'move';
-
-  // 左侧应用名称（可拖动区域）
-  const appName = document.createElement('div');
-  appName.className = 'app-name';
-  appName.innerHTML = `<i class="fas fa-subway"></i><span>Metro PIDS</span>`;
-  // 应用名称区域允许拖动窗口
-  appName.style.webkitAppRegion = 'drag';
-  appName.style.cursor = 'move';
-  inner.appendChild(appName);
-
-  // 检查是否在 Electron 环境中
-  const isElectron = typeof window !== 'undefined' && window.electronAPI;
-  const platform = isElectron && window.electronAPI.platform ? window.electronAPI.platform : 'unknown';
-
-  // 旧版自定义窗口控制按钮（最小化/最大化/关闭）已移除：
-  // - Windows 由 Electron 的 titleBarOverlay 提供系统按钮
-  // - Linux 使用系统框架
-  // 此处仅保留可拖动的标题区域
-  
-  statusbar.appendChild(inner);
-  
-  // 添加到根元素
-  const container = root || document.body;
-  if (container) {
-    container.appendChild(statusbar);
-  }
-  
-  return statusbar;
+  return createDisplayTitleBar(root, {
+    id: 'display-statusbar',
+    title: 'Metro PIDS',
+    variant: 'plain',
+    height: 35,
+    ...(options || {})
+  });
 }
 
 // 创建水印
@@ -5671,6 +5592,8 @@ export function initDisplayWindow(rootElement) {
     const MAX_POSITIONS = targetMaxPositions;
     // 直线模式“站间距（含圆点/箭头视觉密度）”基准：越小越紧凑
     let spacing = 70;
+    // 密集站线路的视觉缩放系数：1 = 基准（27 站 / 1900px），小于 1 时线路条/圆点/箭头按比例缩小
+    let denseScale = 1;
     
     // 计算渐变位置：如果站点数量少于或等于MAX_POSITIONS，使用flexbox布局；否则使用原始计算
     let pStart, pEnd, pCurr;
@@ -6914,6 +6837,29 @@ export function initDisplayWindow(rootElement) {
       });
     } else {
       // 普通布局：站点数量 > MAX_POSITIONS 时使用固定间距
+      // 站数超过基准位置数时：按面板宽度自适应站间距，让整条线路正好铺满面板。
+      // 以前固定 70px 站间距会让内容宽于面板，随后被 fitLinearMapToPanel 整图等比缩小，
+      // 站名/换乘标签也被一起压小（42 站时实际只剩约 0.65 倍字号）。
+      const panelWidth = c.clientWidth || 1900;
+      spacing = Math.max(24, Math.min(70, Math.floor((panelWidth - 16) / Math.max(1, total))));
+      denseScale = spacing / 70;
+      // 线路条/圆点/站名间距随站间距同比缩小，保持线路图原有比例；文字单独放大以保证可读
+      const denseDotInner = Math.max(14, Math.round(30 * denseScale));
+      const denseDotBorder = Math.max(2, Math.round(5 * denseScale));
+      const denseDotGap = Math.max(8, Math.round(14 * denseScale));
+      box.style.setProperty('--dot-inner-size', denseDotInner + 'px');
+      box.style.setProperty('--dot-border', denseDotBorder + 'px');
+      box.style.setProperty('--dot-gap', denseDotGap + 'px');
+      const denseTrackHeight = Math.max(8, Math.round(18 * denseScale));
+      const denseTrackBorder = Math.max(1, Math.round(5 * denseScale));
+      trackContainer.style.height = denseTrackHeight + 'px';
+      trackContainer.style.borderTopWidth = denseTrackBorder + 'px';
+      trackContainer.style.borderBottomWidth = denseTrackBorder + 'px';
+      trackContainer.querySelectorAll('.track-segment').forEach((seg) => {
+        seg.style.height = denseTrackHeight + 'px';
+        seg.style.borderTopWidth = denseTrackBorder + 'px';
+        seg.style.borderBottomWidth = denseTrackBorder + 'px';
+      });
       // 直线模式：先插入线路条容器，再插入站点节点
       box.appendChild(trackContainer);
       // 为每个线段设置位置和宽度（基于固定间距）
@@ -6996,8 +6942,10 @@ export function initDisplayWindow(rootElement) {
           if ((st.skip || !isStopAllowed) && dot) {
             dot.style.background = '#fff';
             dot.style.borderColor = '#ccc';
-            dot.style.width = '28px';
-            dot.style.height = '28px';
+            // 跳停站圆点略小，随密集线路的站间距同比缩放
+            const skipDotSize = Math.max(14, Math.round(28 * denseScale));
+            dot.style.width = skipDotSize + 'px';
+            dot.style.height = skipDotSize + 'px';
           } else if (i === targetIdx && dot) {
             // 下一站：白底 + 线路主题色描边 + 放大呼吸动画
             const accent = getThemeColorByStationIndex(m, i, '#00b894');
@@ -7045,6 +6993,23 @@ export function initDisplayWindow(rootElement) {
         }
         box.appendChild(node);
       });
+      // 站数较多时：按最终站间距缩放站名/英文名/换乘标签，并保证最小可读字号。
+      // 关键点：必须放在 applyLinearNamePositionForBox 之前，位置计算才会按新字号重新居中。
+      if (total > 27) {
+        const denseNameFont = Math.max(16, Math.min(24, Math.round(spacing * 0.46)));
+        const denseEnFont = Math.max(10, Math.min(14, Math.round(spacing * 0.27)));
+        const denseTagFont = Math.max(11, Math.min(13, Math.round(spacing * 0.30)));
+        box.querySelectorAll('.l-node .name').forEach((el) => {
+          el.style.fontSize = denseNameFont + 'px';
+        });
+        box.querySelectorAll('.l-node .en').forEach((el) => {
+          el.style.fontSize = denseEnFont + 'px';
+        });
+        box.querySelectorAll('.l-node .info-top .x-tag, .l-node .info-top .defer').forEach((el) => {
+          el.style.fontSize = denseTagFont + 'px';
+          el.style.padding = '2px 4px';
+        });
+      }
       // 节点插入后，根据圆点位置精确调整 info-btm 位置（外部浏览器与客户端分别微调）
       const linearNameGap = isExternalBrowserRenderMode ? -2 : 4;
       applyLinearNamePositionForBox(box, { gap: linearNameGap });
@@ -7143,6 +7108,10 @@ export function initDisplayWindow(rootElement) {
       const scaleRatio = Math.max(0.4, Math.min(1.0, baseStationCount / total));
       currentArrowFontSize = Math.max(10, Math.round(22 * scaleRatio));
       currentArrowSpacing = Math.max(8, Math.round(18 * scaleRatio));
+    } else if (denseScale < 1) {
+      // 密集站线路：箭头随站间距同比缩小，避免压到相邻圆点
+      currentArrowFontSize = Math.max(12, Math.round(22 * denseScale));
+      currentArrowSpacing = Math.max(8, Math.round(18 * denseScale));
     }
     
     for (let i = 0; i < sts.length - 1; i++) {
@@ -7153,7 +7122,7 @@ export function initDisplayWindow(rootElement) {
       const cLo = mid - segW / 2;
       const cHi = mid + segW / 2;
       /* 距两端圆点留白，避免箭头压到站点中心 */
-      const segEndPad = 12;
+      const segEndPad = Math.max(6, Math.round(12 * denseScale));
       const forwardAlongLine = (m.dirType === 'up' || m.dirType === 'outer');
       let pairStart;
       let pairEnd;
@@ -7201,21 +7170,8 @@ export function initDisplayWindow(rootElement) {
         box.appendChild(wrapper);
       }
     }
-    // 站数较多时，站间距会被压缩，但站名/标签仍用固定字号，容易互相压住。
-    // 按密度同步缩小站名、英文名和顶部标签，保持“名在圆点下方、标签在圆点上方”的相对定位。
-    const labelDensity = total > 27 ? Math.max(0.55, 27 / total) : 1;
-    if (labelDensity < 1) {
-      box.querySelectorAll('.l-node .name').forEach((el) => {
-        el.style.fontSize = `${Math.max(12, Math.round(26 * labelDensity))}px`;
-      });
-      box.querySelectorAll('.l-node .en').forEach((el) => {
-        el.style.fontSize = `${Math.max(8, Math.round(16 * labelDensity))}px`;
-      });
-      box.querySelectorAll('.l-node .info-top .x-tag, .l-node .info-top .defer').forEach((el) => {
-        el.style.fontSize = `${Math.max(7, Math.round(11 * labelDensity))}px`;
-        el.style.padding = '1px 3px';
-      });
-    }
+    // 站名/英文名/换乘标签的字号已在节点插入后按最终站间距设置（见上方 denseNameFont 逻辑），
+    // 这里不再二次缩小，避免把可读字号又压回 7px。
 
     // 多站线路：如果节点总宽度超过地图可视宽度，整体等比缩放，避免两端被裁掉/需要横向滚动。
     // 参考 metro-lcd-emu 的做法：压缩到面板内，而不是让内容溢出。

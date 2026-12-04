@@ -49,6 +49,14 @@
     "display2UiVariantDesc": "可在“1.0”和“2.0”之间切换",
     "nextStationDuration": "下一站 / 到站 页面显示时长",
     "nextStationDurationDesc": "“下一站”白屏和“到站”白屏显示时长（秒）",
+    "display2WhiteScreenAudioTitle": "显示器2 · 白屏与音频联动",
+    "display4WhiteScreenAudioTitle": "显示器4 · UI 1.0 白屏与音频联动",
+    "audioSwitchTitle": "音频播放完毕自动切回线路图",
+    "audioSwitchDesc": "开启后，站点音频播放完毕即切回线路全图，不再按白屏时长计时",
+    "nextStationWhiteDuration": "「下一站」白屏显示时长",
+    "arrivalWhiteDuration": "「到站」白屏显示时长",
+    "whiteDurationDesc": "单位：秒，可设置 1–60 秒",
+    "audioSwitchDisableHint": "已开启音频联动，白屏时长将被忽略；关闭开关后可修改",
     "departDuration": "出站 页面显示时长",
     "departDurationDesc": "列车刚起步时的提示页面，包含“欢迎乘坐”以及下一站名称等（秒）",
     "secondsUnit": "秒",
@@ -87,7 +95,10 @@
     "notifyStatusDesc": "{name} {status}",
     "statusEnabled": "已启用",
     "statusDisabled": "已禁用",
-    "unnamedDisplay": "未命名显示端"
+    "unnamedDisplay": "未命名显示端",
+    "whiteScreenAudioTitle": "白屏与音频联动（显示器2 / 显示器4）",
+    "audioSwitchNoAudio": "当前线路没有站点音频",
+    "audioSwitchNoAudioHint": "当前线路没有站点音频：音频联动不会生效，将自动按白屏时长切换。"
   },
   "displayBuiltin": {
     "display1": {
@@ -452,8 +463,8 @@
     "sortUpdatedDesc": "按最新时间",
     "sortNameAsc": "按名称",
     "searchSortRelevance": "按综合排序",
-    "folderPasteFailed": "粘贴文件夹失败"
-    ,"selectFolderForNewLine": "请选择用于新建线路的文件夹"
+    "folderPasteFailed": "粘贴文件夹失败",
+    "selectFolderForNewLine": "请选择用于新建线路的文件夹"
   },
   "colorPicker": {
     "title": "取色",

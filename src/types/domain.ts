@@ -127,6 +127,10 @@ export interface DisplaySettingEntry {
   isSystem?: boolean
   description?: string
   descriptionKey?: string
+  /** manifest 类型：legacy / component / url（用于浏览器预览时选择宿主页） */
+  type?: string
+  /** component 类型专用：组件自行处理 SYNC/快捷键/缩放 */
+  selfManaged?: boolean
   [key: string]: unknown
 }
 
@@ -135,6 +139,16 @@ export interface SettingsDisplay {
   displays: Record<string, DisplaySettingEntry>
   display2Mode?: string
   display2NextStationDuration?: number
+  /** 显示器2「到站」白屏显示时长（毫秒） */
+  display2ArrivalDuration?: number
+  /** 显示器2：开启后忽略白屏时长，由站点音频播放完毕驱动切页 */
+  display2AudioSwitch?: boolean
+  /** 显示器4「下一站」白屏显示时长（毫秒） */
+  display4NextStationDuration?: number
+  /** 显示器4「到站」白屏显示时长（毫秒） */
+  display4ArrivalDuration?: number
+  /** 显示器4：开启后忽略白屏时长，出站音频结束即切到线路全图 */
+  display4AudioSwitch?: boolean
   display2FooterLED?: string
   display2FooterWatermark?: boolean
   [key: string]: unknown

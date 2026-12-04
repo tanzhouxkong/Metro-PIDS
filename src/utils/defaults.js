@@ -225,6 +225,8 @@ const FALLBACK_DISPLAY_DEFAULTS = {
   display2Mode: 'enabled',
   display2UiVariant: 'classic',
   display2NextStationDuration: 10000,
+  display2ArrivalDuration: 10000,
+  display2AudioSwitch: false,
   display2FooterLED: '',
   display2FooterWatermark: true
 };
@@ -260,6 +262,11 @@ export const DEFAULT_SETTINGS = {
         display2Mode: cfgDisplayDefaults.display2Mode ?? 'enabled',
         display2UiVariant: cfgDisplayDefaults.display2UiVariant ?? 'classic',
         display2NextStationDuration: cfgDisplayDefaults.display2NextStationDuration ?? 10000,
+        display2ArrivalDuration: cfgDisplayDefaults.display2ArrivalDuration ?? 10000,
+        display2AudioSwitch: cfgDisplayDefaults.display2AudioSwitch === true,
+        display4NextStationDuration: cfgDisplayDefaults.display4NextStationDuration ?? 10000,
+        display4ArrivalDuration: cfgDisplayDefaults.display4ArrivalDuration ?? 10000,
+        display4AudioSwitch: cfgDisplayDefaults.display4AudioSwitch === true,
         display2FooterLED: cfgDisplayDefaults.display2FooterLED ?? '',
         display2FooterWatermark: cfgDisplayDefaults.display2FooterWatermark !== false,
         displays: cfgDisplays

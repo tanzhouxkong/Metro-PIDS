@@ -298,6 +298,79 @@
             </div>
         </a-card>
 
+        <!-- White Screen & Audio Linkage (Display 2 / Display 4, shared) -->
+        <a-card variant="borderless" class="pids-ant-card pids-ant-card--orange">
+            <div class="pids-ant-card-title pids-ant-card-title--orange" style="margin-bottom:16px;">
+                {{ $t('display.whiteScreenAudioTitle') }}
+            </div>
+
+            <div class="se-display-option-row" style="margin-bottom:12px;">
+                <div class="se-display-option-text">
+                    <div class="se-label" style="margin-bottom:4px;">{{ $t('display.audioSwitchTitle') }}</div>
+                    <div class="se-display-option-desc">{{ $t('display.audioSwitchDesc') }}</div>
+                </div>
+                <a-switch
+                    class="pids-settings-switch"
+                    style="margin-left:16px; flex-shrink:0;"
+                    :checked="!!(settings.display.display2AudioSwitch || settings.display.display4AudioSwitch)"
+                    @update:checked="(c) => setAudioLinkSwitch(c)"
+                />
+            </div>
+
+            <div class="se-display-option-row" style="margin-bottom:12px;">
+                <div class="se-display-option-text">
+                    <div class="se-label" style="margin-bottom:4px;">{{ $t('display.nextStationWhiteDuration') }}</div>
+                    <div class="se-display-option-desc">{{ $t('display.whiteDurationDesc') }}</div>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <input
+                        type="number"
+                        min="1"
+                        max="60"
+                        step="1"
+                        class="se-input"
+                        style="width:110px; text-align:right;"
+                        :value="Math.round((settings.display.display2NextStationDuration != null ? settings.display.display2NextStationDuration : (settings.display.display4NextStationDuration != null ? settings.display.display4NextStationDuration : 10000)) / 1000)"
+                        :disabled="!!(settings.display.display2AudioSwitch || settings.display.display4AudioSwitch)"
+                        :style="{ opacity: (settings.display.display2AudioSwitch || settings.display.display4AudioSwitch) ? 0.45 : 1, cursor: (settings.display.display2AudioSwitch || settings.display.display4AudioSwitch) ? 'not-allowed' : 'text' }"
+                        @change="(e) => { const sec = Math.max(1, Math.min(60, Math.round(Number(e.target.value) || 1))); settings.display.display2NextStationDuration = sec * 1000; settings.display.display4NextStationDuration = sec * 1000; e.target.value = sec; saveSettings(); }"
+                    >
+                    <span style="font-size:14px; color:var(--text); font-weight:500;">{{ $t('display.secondsUnit') }}</span>
+                </div>
+            </div>
+
+            <div class="se-display-option-row">
+                <div class="se-display-option-text">
+                    <div class="se-label" style="margin-bottom:4px;">{{ $t('display.arrivalWhiteDuration') }}</div>
+                    <div class="se-display-option-desc">{{ $t('display.whiteDurationDesc') }}</div>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px;">
+                    <input
+                        type="number"
+                        min="1"
+                        max="60"
+                        step="1"
+                        class="se-input"
+                        style="width:110px; text-align:right;"
+                        :value="Math.round((settings.display.display2ArrivalDuration != null ? settings.display.display2ArrivalDuration : (settings.display.display4ArrivalDuration != null ? settings.display.display4ArrivalDuration : 10000)) / 1000)"
+                        :disabled="!!(settings.display.display2AudioSwitch || settings.display.display4AudioSwitch)"
+                        :style="{ opacity: (settings.display.display2AudioSwitch || settings.display.display4AudioSwitch) ? 0.45 : 1, cursor: (settings.display.display2AudioSwitch || settings.display.display4AudioSwitch) ? 'not-allowed' : 'text' }"
+                        @change="(e) => { const sec = Math.max(1, Math.min(60, Math.round(Number(e.target.value) || 1))); settings.display.display2ArrivalDuration = sec * 1000; settings.display.display4ArrivalDuration = sec * 1000; e.target.value = sec; saveSettings(); }"
+                    >
+                    <span style="font-size:14px; color:var(--text); font-weight:500;">{{ $t('display.secondsUnit') }}</span>
+                </div>
+            </div>
+
+            <div v-if="!audioLinkLineHasAudio" style="margin-top:12px; padding:10px 12px; border-radius:8px; background:rgba(230,126,34,0.12); border:1px solid rgba(230,126,34,0.25); font-size:12px; color:var(--text); line-height:1.5;">
+                <i class="fas fa-exclamation-triangle" style="color:#e67e22; margin-right:6px;"></i>
+                {{ $t('display.audioSwitchNoAudioHint') }}
+            </div>
+            <div v-if="!!(settings.display.display2AudioSwitch || settings.display.display4AudioSwitch)" style="margin-top:12px; padding:10px 12px; border-radius:8px; background:rgba(230,126,34,0.12); border:1px solid rgba(230,126,34,0.25); font-size:12px; color:var(--text); line-height:1.5;">
+                <i class="fas fa-info-circle" style="color:#e67e22; margin-right:6px;"></i>
+                {{ $t('display.audioSwitchDisableHint') }}
+            </div>
+        </a-card>
+
         <!-- API Server Settings -->
         <a-card variant="borderless" class="pids-ant-card pids-ant-card--violet">
             <div class="pids-ant-card-title pids-ant-card-title--violet" style="margin-bottom:16px;">{{ $t('api.title') }}</div>
@@ -708,13 +781,28 @@
                             </div>
                             <div class="se-display-option-row">
                                 <div class="se-display-option-text">
-                                    <div class="se-label" style="margin-bottom:4px;">{{ $t("display.nextStationDuration") }}</div>
-                                    <div class="se-display-option-desc">{{ $t("display.nextStationDurationDesc") }}</div>
+                                    <div class="se-label" style="margin-bottom:4px;">{{ $t("display.nextStationWhiteDuration") }}</div>
+                                    <div class="se-display-option-desc">{{ $t("display.whiteDurationDesc") }}</div>
                                 </div>
                                 <div style="display:flex; align-items:center; gap:8px;">
-                                    <input v-model.number="displayEdit.nextStationDurationSeconds" type="number" min="1" max="60" step="1" class="se-input" style="width:100px; text-align:right;">
-                                    <span style="font-size:14px; color:var(--text); font-weight:500;">秒</span>
+                                    <input
+                                        v-model.number="displayEdit.nextStationDurationSeconds"
+                                        type="number"
+                                        min="1"
+                                        max="60"
+                                        step="1"
+                                        class="se-input"
+                                        style="width:100px; text-align:right;"
+                                        :disabled="!!settings.display.display2AudioSwitch"
+                                        :style="{ opacity: settings.display.display2AudioSwitch ? 0.45 : 1, cursor: settings.display.display2AudioSwitch ? 'not-allowed' : 'text' }"
+                                        @change="displayEdit.nextStationDurationSeconds = Math.max(1, Math.min(60, Math.round(Number(displayEdit.nextStationDurationSeconds) || 1)))"
+                                    >
+                                    <span style="font-size:14px; color:var(--text); font-weight:500;">{{ $t('display.secondsUnit') }}</span>
                                 </div>
+                            </div>
+                            <div v-if="!!settings.display.display2AudioSwitch" class="se-display-option-desc" style="color:#e67e22; margin-top:-4px;">
+                                <i class="fas fa-info-circle" style="margin-right:4px;"></i>
+                                {{ $t('display.audioSwitchDisableHint') }}
                             </div>
                         </template>
                         <template v-if="displayEdit.isDisplay3">

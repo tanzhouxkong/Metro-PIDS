@@ -1,6 +1,6 @@
 {
   "name": "metro-pids",
-  "version": "1.7.7",
+  "version": "1.8.0",
   "description": "Metro-PIDS ",
   "author": "",
   "repository": {
@@ -33,6 +33,7 @@
     "new:display": "node scripts/create-display.mjs",
     "test:registry": "node --test scripts/generate-display-registry.test.mjs scripts/display-registry-main.test.mjs scripts/display-runtime.test.mjs scripts/user-displays.test.mjs scripts/station-door.test.mjs",
     "test:stores": "node --test scripts/pids-store.test.mjs",
+    "test:cloud-audio": "node --test cloudflare/scripts/audio-objects.test.mjs",
     "test:types": "node --test scripts/display-registry-types.test.mjs",
     "typecheck": "vue-tsc --noEmit",
     "fix:electron": "node node_modules/electron/install.js",

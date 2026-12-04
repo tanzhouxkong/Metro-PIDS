@@ -259,8 +259,46 @@ export default {
     // "下一站"页面显示时长（毫秒），默认10秒，可从设置中读取
     const nextStationDuration = ref(10000)
     
-    // "到站"页面显示时长（毫秒），默认10秒，复用 nextStationDuration
-    const arrivalDuration = computed(() => nextStationDuration.value)
+    // "到站"页面显示时长（毫秒），默认10秒，可从设置中读取（display2ArrivalDuration）
+    const arrivalDuration = ref(10000)
+
+    // 音频结束驱动切页开关（display2AudioSwitch）：
+    // 开启时两个白屏页不启动定时器，只由主窗口的 page 指令（出站音频播完）切回线路图
+    const audioSwitch = ref(false)
+    // 主窗口下发的页面指令（SYNC 的 r.page2，兼容 r.page）：'route' = 回到线路图
+    const routePageSignal = ref('')
+
+    const PAGE_ROUTE = 'route'
+
+    // 设置归一化：开关开启时不使用时长，关闭时才读时长
+    const normalizeDurationMs = (value, fallback = 10000) => {
+      const n = Number(value)
+      return Number.isFinite(n) && n >= 0 ? n : fallback
+    }
+
+    // 把 SYNC/设置消息里的显示器2字段应用到本地状态
+    const applyDisplay2SettingsFromPayload = (display) => {
+      if (!display || typeof display !== 'object') return
+      if (display.display2UiVariant === 'classic' || display.display2UiVariant === 'modern') {
+        display2UiVariant.value = display.display2UiVariant
+      }
+      if (display.display2NextStationDuration !== undefined) {
+        nextStationDuration.value = normalizeDurationMs(display.display2NextStationDuration)
+      }
+      if (display.display2ArrivalDuration !== undefined) {
+        arrivalDuration.value = normalizeDurationMs(display.display2ArrivalDuration)
+      }
+      if (display.display2AudioSwitch !== undefined) {
+        // 线路没有音频时，音频联动不生效：自动回退到白屏时长
+        audioSwitch.value = display.display2AudioSwitch === true && display.audioAvailable !== false
+      }
+      if (display.display2FooterLED !== undefined) {
+        footerLED.value = display.display2FooterLED || ''
+      }
+      if (display.display2FooterWatermark !== undefined) {
+        footerWatermark.value = display.display2FooterWatermark !== false
+      }
+    }
     
     // 当前站名称：用于"到站"页面显示
     const currentStationName = computed(() => {
@@ -1190,21 +1228,12 @@ export default {
         appData.value = data.d
         if (data.r) {
           rt.value = { ...data.r }
+          // 页面指令：优先显示器2 专属字段 r.page2，兼容通用 r.page；空串表示无指令/已清除
+          routePageSignal.value = String(data.r.page2 || data.r.page || '')
         }
-        // 如果包含设置信息，更新"下一站"页面显示时长、LED文字和水印
+        // 如果包含设置信息，更新两个白屏页时长 / 音频开关 / LED文字 / 水印
         if (data.settings && data.settings.display) {
-          if (data.settings.display.display2UiVariant === 'classic' || data.settings.display.display2UiVariant === 'modern') {
-            display2UiVariant.value = data.settings.display.display2UiVariant
-          }
-          if (data.settings.display.display2NextStationDuration !== undefined) {
-            nextStationDuration.value = data.settings.display.display2NextStationDuration
-          }
-          if (data.settings.display.display2FooterLED !== undefined) {
-            footerLED.value = data.settings.display.display2FooterLED || ''
-          }
-          if (data.settings.display.display2FooterWatermark !== undefined) {
-            footerWatermark.value = data.settings.display.display2FooterWatermark !== false
-          }
+          applyDisplay2SettingsFromPayload(data.settings.display)
         }
       } else if (data.type === 'update_all') {
         wsFirstSyncReceived = true
@@ -1212,39 +1241,18 @@ export default {
         appData.value = data.data
         if (data.rt) {
           rt.value = { ...data.rt }
+          routePageSignal.value = String(data.rt.page2 || data.rt.page || '')
         }
-        // 如果包含设置信息，更新"下一站"页面显示时长、LED文字和水印
+        // 如果包含设置信息，更新两个白屏页时长 / 音频开关 / LED文字 / 水印
         if (data.settings && data.settings.display) {
-          if (data.settings.display.display2UiVariant === 'classic' || data.settings.display.display2UiVariant === 'modern') {
-            display2UiVariant.value = data.settings.display.display2UiVariant
-          }
-          if (data.settings.display.display2NextStationDuration !== undefined) {
-            nextStationDuration.value = data.settings.display.display2NextStationDuration
-          }
-          if (data.settings.display.display2FooterLED !== undefined) {
-            footerLED.value = data.settings.display.display2FooterLED || ''
-          }
-          if (data.settings.display.display2FooterWatermark !== undefined) {
-            footerWatermark.value = data.settings.display.display2FooterWatermark !== false
-          }
+          applyDisplay2SettingsFromPayload(data.settings.display)
         }
       } else if (data.type === 'control') {
         handleControl(data.cmd)
       } else if (data.type === 'settings') {
         // 接收设置更新
         if (data.settings && data.settings.display) {
-          if (data.settings.display.display2UiVariant === 'classic' || data.settings.display.display2UiVariant === 'modern') {
-            display2UiVariant.value = data.settings.display.display2UiVariant
-          }
-          if (data.settings.display.display2NextStationDuration !== undefined) {
-            nextStationDuration.value = data.settings.display.display2NextStationDuration
-          }
-          if (data.settings.display.display2FooterLED !== undefined) {
-            footerLED.value = data.settings.display.display2FooterLED || ''
-          }
-          if (data.settings.display.display2FooterWatermark !== undefined) {
-            footerWatermark.value = data.settings.display.display2FooterWatermark !== false
-          }
+          applyDisplay2SettingsFromPayload(data.settings.display)
         }
       }
 
@@ -1273,13 +1281,16 @@ export default {
       if (rt.value.state === 1 && stations.value.length > 0) {
         forceShowNextStationPage.value = true
         
+        // 音频结束驱动切页开启：不启动定时器（白屏页不自动消失，等 page 指令）
+        if (audioSwitch.value) return
+
         // 启动定时器，在指定时间后切回线路图并启动闪烁
         nextStationTimer = setTimeout(() => {
           forceShowNextStationPage.value = false
           nextStationTimer = null
           // "下一站"页面结束后，启动下一站圆点闪烁
           startNextStationBlink()
-        }, nextStationDuration.value)
+        }, normalizeDurationMs(nextStationDuration.value))
       } else {
         // 如果状态不是出站，立即隐藏"下一站"页面并停止闪烁
         forceShowNextStationPage.value = false
@@ -1306,11 +1317,14 @@ export default {
       if (rt.value.state === 0 && stations.value.length > 0) {
         forceShowArrivalPage.value = true
         
-        // 启动定时器，在指定时间后切回线路图
+        // 音频结束驱动切页开启：不启动定时器（白屏页不自动消失，等 page 指令）
+        if (audioSwitch.value) return
+
+        // 启动定时器，在指定时间后切回线路图（使用到站页独立时长 display2ArrivalDuration）
         arrivalTimer = setTimeout(() => {
           forceShowArrivalPage.value = false
           arrivalTimer = null
-        }, arrivalDuration.value)
+        }, normalizeDurationMs(arrivalDuration.value))
       } else {
         // 如果状态不是进站，立即隐藏"到站"页面
         forceShowArrivalPage.value = false
@@ -1325,6 +1339,49 @@ export default {
       if (newState !== 1) {
         stopNextStationBlink()
       }
+    })
+
+    // 音频结束驱动切页：收到 page==='route'（出站音频播完）→ 隐藏下一站页/到站页，显示线路图
+    function handleRoutePageSignal() {
+      const wasNextStationPage = forceShowNextStationPage.value && !isModernUi.value
+      if (nextStationTimer) {
+        clearTimeout(nextStationTimer)
+        nextStationTimer = null
+      }
+      if (arrivalTimer) {
+        clearTimeout(arrivalTimer)
+        arrivalTimer = null
+      }
+      forceShowNextStationPage.value = false
+      forceShowArrivalPage.value = false
+      // 与“下一站页计时结束”的行为保持一致：切回线路图后启动下一站圆点闪烁
+      if (wasNextStationPage && rt.value.state === 1) startNextStationBlink()
+    }
+
+    // 监听主窗口下发的 page 指令（只有 display2AudioSwitch 开启时才会下发）
+    watch(routePageSignal, (page) => {
+      if (String(page || '') !== PAGE_ROUTE) return
+      // 开关关闭：忽略指令，页面时序完全由上面的两个定时器控制（严格互斥）
+      if (!audioSwitch.value) return
+      handleRoutePageSignal()
+    })
+
+    // 开关切换：开启 → 清掉已经启动的定时器（白屏页保持到音频结束指令）；
+    // 关闭 → 恢复按各自时长计时（严格互斥）
+    watch(audioSwitch, (on) => {
+      if (on) {
+        if (nextStationTimer) {
+          clearTimeout(nextStationTimer)
+          nextStationTimer = null
+        }
+        if (arrivalTimer) {
+          clearTimeout(arrivalTimer)
+          arrivalTimer = null
+        }
+        return
+      }
+      handleNextStationPageDisplay()
+      handleArrivalPageDisplay()
     })
 
     watch(
