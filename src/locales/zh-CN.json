@@ -656,7 +656,8 @@
     "xferNamePlaceholder": "线路名称/编号",
     "btnCancel": "取消",
     "btnConfirm": "确定",
-    "btnSave": "保存"
+    "btnSave": "保存",
+    "audioDynamicRoleTransfer": "换乘线路"
   },
   "folderLineManager": {
     "through": "贯通",

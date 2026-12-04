@@ -181,8 +181,32 @@ function buildStationMatchTokens(norm) {
   return [...uniq];
 }
 
-function detectLangFlags(_baseName) {
-  return {};
+const AUDIO_LANG_SUFFIX_RE = /(?:[_.\- ](?:zhcn|zh-tw|zh_tw|zhtw|zh-cn|zh_cn|zh|hans|hant|cn|english|en|jpn|jp|ja|kor|kr|ko|cmn))+$/i;
+
+// 去掉音频文件名里的“编号前缀 + 语言后缀”：
+//   001_人民广场_zh  ->  人民广场
+//   026_虹桥2号航站楼_zh -> 虹桥2号航站楼
+// 仅用于音频文件名的匹配归一化，不要用于站名。
+function stripAudioFileDecorations(raw) {
+  let s = String(raw === undefined || raw === null ? '' : raw).normalize('NFKC').trim();
+  if (!s) return '';
+  s = s.replace(AUDIO_LANG_SUFFIX_RE, '');
+  s = s.replace(/^\s*\d{1,4}[\s._\-]+/, '');
+  return s.trim();
+}
+
+function detectLangFlags(baseName) {
+  const flags = {};
+  const m = String(baseName || '').normalize('NFKC').toLowerCase().match(AUDIO_LANG_SUFFIX_RE);
+  if (!m) return flags;
+  const tag = String(m[0] || '').replace(/^[_.\- ]/, '');
+  if (tag === 'en' || tag === 'english') flags.en = true;
+  else if (tag === 'ja' || tag === 'jp' || tag === 'jpn') flags.ja = true;
+  else if (tag === 'ko' || tag === 'kr' || tag === 'kor') flags.ko = true;
+  else if (tag === 'zhtw' || tag === 'zh-tw' || tag === 'zh_tw' || tag === 'hant') flags.zhtw = true;
+  else if (tag === 'zh' || tag === 'cn' || tag === 'zhcn' || tag === 'zh-cn' || tag === 'zh_cn' || tag === 'hans') flags.zhcn = true;
+  else if (tag === 'cmn') flags.cmn = true;
+  return flags;
 }
 
 function detectLangFlagsFromPath(relPosix) {
@@ -303,6 +327,11 @@ function findAudioByStationNameFromIndex({ entries, stationName, opts, peerNorms
 
   const desiredDoorSide = normalizeDoorSide((opts && (opts.doorSide || opts.door || opts.doorOpenSide)) || '');
   const isDoorRole = String(role || '').trim().toLowerCase() === 'door';
+  // 换乘线路名（5号线 / Line 5 / 5号線 / 5호선）必须严格匹配数字，
+  // 不能用“line”这种前缀 token 去命中其他线路（Line 11 不能命中 Line 5）。
+  const isTransferRole = String(role || '').trim().toLowerCase() === 'transfer';
+  const digitsOf = (text) => (String(text || '').match(/\d+/g) || []).join('');
+  const targetLineDigits = isTransferRole ? digitsOf(targetNorm) : '';
   // 默认不允许 door 回退到“无门侧标签”的普通站名音频，避免误播本站到站音。
   // 仅在显式传入 allowDoorUntaggedFallback=true 时才启用。
   const allowDoorUntaggedFallback = isDoorRole && desiredDoorSide && (opts?.allowDoorUntaggedFallback === true);
@@ -355,11 +384,13 @@ function findAudioByStationNameFromIndex({ entries, stationName, opts, peerNorms
       if (!stemNorm) continue;
       if (prefixStrictConflict(targetNorm, stemNorm, peerNormsSet)) continue;
       if (lineContextBlocksAudioBinding(targetNorm, stemNorm, peerNormsSet)) continue;
+      if (isTransferRole && targetLineDigits && digitsOf(stemNorm) !== targetLineDigits) continue;
 
       let match = 0;
       if (stemNorm.includes(targetNorm)) match = 320 + Math.min(80, targetNorm.length * 4);
-      else if (targetNorm.includes(stemNorm)) match = 280 + Math.min(60, stemNorm.length * 3);
-      else {
+      // 反向包含要求文件名至少 4 个字符，避免 and_en / a_en 这类通用短词误命中长站名
+      else if (targetNorm.includes(stemNorm) && stemNorm.length >= 4) match = 280 + Math.min(60, stemNorm.length * 3);
+      else if (!isTransferRole) {
         const tokens = buildStationMatchTokens(stationName);
         let hit = false;
         for (const t of tokens) {
@@ -425,6 +456,7 @@ module.exports = {
   DEFAULT_MATCHER_RULES,
   resolveMatcherRules,
   normalizeForStationMatch,
+  stripAudioFileDecorations,
   buildStationMatchTokens,
   detectLangFlags,
   detectLangFlagsFromPath,

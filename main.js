@@ -2903,45 +2903,7 @@ function createWindow() {
           mainWin.center();
           console.log('[MainWindow] ✅ 窗口已显示并居中');
 
-          setTimeout(() => {
-            if (!mainWin || mainWin.isDestroyed()) return;
-
-            const bounds = mainWin.getBounds();
-            const sidebarWidth = 60;
-            const topbarUrl = getRendererUrl('topbar.html');
-            const sidebarUrl = getRendererUrl('sidebar.html');
-
-            console.log('[MainWindow] 📦 初始化顶部栏和侧边栏 BrowserView...');
-
-            const topbarView = createBrowserView('topbar', topbarUrl, {
-              x: 0,
-              y: 0,
-              width: 1,
-              height: 32 / bounds.height
-            });
-
-            const sidebarView = createBrowserView('sidebar', sidebarUrl, {
-              x: 0,
-              y: 32 / bounds.height,
-              width: sidebarWidth / bounds.width,
-              height: (bounds.height - 32) / bounds.height
-            });
-
-            if (!topbarView || !sidebarView) {
-              console.error('[MainWindow] ❌ 初始化 BrowserView 失败');
-              return;
-            }
-
-            if (typeof mainWin.setTopBrowserView === 'function') {
-              try {
-                mainWin.setTopBrowserView(topbarView);
-              } catch (e) {
-                console.warn('[MainWindow] ⚠️ 设置顶部栏层级失败:', e);
-              }
-            }
-
-            console.log('[MainWindow] ✅ 顶部栏和侧边栏 BrowserView 已初始化');
-          }, 300);
+          // BrowserView 统一由 initMainBrowserViews() 创建，避免重复创建两个重叠的侧边栏视图。
         }
       } catch (e) {
         console.warn('[MainWindow] ⚠️ 居中窗口失败:', e);
@@ -4926,7 +4888,13 @@ function createWindow() {
   });
 
   // 创建 BrowserView 复合布局（若 ready-to-show 已触发则立即执行）
+  let mainViewsInitialized = false;
   const initMainBrowserViews = () => {
+    if (mainViewsInitialized) {
+      console.log('[MainWindow] BrowserView 已初始化，跳过重复创建');
+      return;
+    }
+    mainViewsInitialized = true;
     try { mainWin.webContents.send('window/maxstate', mainWin.isMaximized()); } catch (e) {}
 
     // 延迟一小段时间确保主窗口内容已加载，然后创建 BrowserView 复合布局
@@ -5343,9 +5311,23 @@ function removeBrowserView(viewId) {
   if (viewData && viewData.view) {
     try {
       if (typeof viewData.view.isDestroyed === 'function' && !viewData.view.isDestroyed()) {
+        // Electron 新版 BrowserView 已废弃：尽量同时从 window / contentView 摘除，
+        // 避免只 destroy 却仍挂在窗口上，造成两个侧边栏重叠（图标和文字重影）。
         if (mainWin && !mainWin.isDestroyed()) {
-          mainWin.removeBrowserView(viewData.view);
+          try {
+            if (typeof mainWin.removeBrowserView === 'function') mainWin.removeBrowserView(viewData.view);
+          } catch (detachErr) {}
+          try {
+            if (mainWin.contentView && typeof mainWin.contentView.removeChildView === 'function') {
+              mainWin.contentView.removeChildView(viewData.view);
+            }
+          } catch (detachErr) {}
         }
+        try {
+          if (viewData.view.webContents && typeof viewData.view.webContents.destroy === 'function') {
+            viewData.view.webContents.destroy();
+          }
+        } catch (wcErr) {}
         viewData.view.destroy();
       }
     } catch (e) {

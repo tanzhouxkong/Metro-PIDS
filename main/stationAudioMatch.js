@@ -40,6 +40,7 @@ const {
   DEFAULT_MATCHER_RULES,
   resolveMatcherRules,
   normalizeForStationMatch,
+  stripAudioFileDecorations,
   buildStationMatchTokens,
   detectLangFlags,
   detectLangFlagsFromPath,
@@ -110,7 +111,9 @@ async function collectAudioEntries(audioDirAbs) {
       const relFromAudio = nextParts.join('/');
       const unixRel = path.posix.join('audio', relFromAudio.split(path.sep).join('/'));
       const stem = path.basename(ent.name, path.extname(ent.name));
-      const stemNorm = normalizeForStationMatch(stem);
+      // 兼容 001_人民广场_zh.mp3 / 026_虹桥2号航站楼_zh.mp3 这类“编号+语言后缀”命名
+      const stemForMatch = stripAudioFileDecorations(stem);
+      const stemNorm = normalizeForStationMatch(stemForMatch || stem);
       if (!stemNorm) continue;
       const doorSide = detectDoorSideFromText(`${stem} ${unixRel}`);
       const st = await statSafe(full);

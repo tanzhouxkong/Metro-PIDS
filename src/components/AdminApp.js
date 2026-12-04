@@ -221,7 +221,9 @@ export default {
                             if (isDynamicPlaceholderObject(item) && canCheckDynamic) {
                               const roleKey = normalizeDynamicRoleKey(item.role)
                               const stationForRole = getTargetStationByRoleAndIdx(roleKey, i)
-                              const candidates = getStationNameCandidatesByTargetDialect(stationForRole, dialectKey)
+                              const candidates = roleKey === 'transfer'
+                                ? [String(item.name || '').trim()].filter(Boolean)
+                                : getStationNameCandidatesByTargetDialect(stationForRole, dialectKey)
                               const foundOk = await checkDynamicPlaceholderAudioMatch({
                                 findAudioByStationName,
                                 lineFileOrDir,

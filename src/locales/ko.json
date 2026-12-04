@@ -636,7 +636,8 @@
     "xferNamePlaceholder": "노선명/번호",
     "btnCancel": "취소",
     "btnConfirm": "확인",
-    "btnSave": "저장"
+    "btnSave": "저장",
+    "audioDynamicRoleTransfer": "환승 노선"
   },
   "folderLineManager": {
     "through": "직통",

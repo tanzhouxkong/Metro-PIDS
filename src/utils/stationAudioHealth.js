@@ -1,6 +1,7 @@
 import { calculateNextStationIndex } from './displayStationCalculator'
+import { buildTransferNameCandidates } from './transferLineAudio.js'
 
-export const DYNAMIC_AUDIO_ROLE_KEYS = new Set(['start', 'current', 'next', 'terminal', 'end', 'door'])
+export const DYNAMIC_AUDIO_ROLE_KEYS = new Set(['start', 'current', 'next', 'terminal', 'end', 'door', 'transfer'])
 
 export function normalizeDynamicAudioRoleKey(roleKey) {
   const rk = String(roleKey || '').trim()
@@ -24,7 +25,7 @@ export function getDynamicTargetStationIndex(roleKey, runtimeIdx, stations, meta
   const travelTerminalIdx = isReversed ? startIdx : terminalIdx
   if (rk === 'start') return travelStartIdx
   if (rk === 'terminal') return travelTerminalIdx
-  if (rk === 'current' || rk === 'door') return runtimeIdx
+  if (rk === 'current' || rk === 'door' || rk === 'transfer') return runtimeIdx
   if (rk === 'next') {
     return calculateNextStationIndex(runtimeIdx, { stations: list, meta: lineMeta })
   }
@@ -113,6 +114,24 @@ export async function checkDynamicPlaceholderAudioMatch({
   if (!candidates.length) return false
   const role = normalizeDynamicAudioRoleKey(roleKey)
   if (!role) return false
+  if (role === 'transfer') {
+    // 换乘线路：使用用户在“站名”里手填的名称做站名匹配（数字线路自动生成多语言变体）
+    for (const rawName of candidates) {
+      const nameCandidates = buildTransferNameCandidates(rawName, dialectKey, languageKey)
+      for (const lineName of nameCandidates) {
+        try {
+          const res = await findAudioByStationName(lineFileOrDir, lineName, {
+            role,
+            languageKey,
+            dialectKey,
+            peerStationNames
+          })
+          if (res?.ok && res?.relativePath) return true
+        } catch (e) {}
+      }
+    }
+    return false
+  }
   const doorSide = getDoorSideForDynamicRole(role, stationForRole)
   const peersJoined = Array.isArray(peerStationNames) ? peerStationNames.join('\x1e') : ''
   const cache = dynamicOkCache instanceof Map ? dynamicOkCache : new Map()

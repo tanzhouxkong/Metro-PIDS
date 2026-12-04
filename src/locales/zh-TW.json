@@ -644,7 +644,8 @@
     "xferNamePlaceholder": "路線名稱/編號",
     "btnCancel": "取消",
     "btnConfirm": "確定",
-    "btnSave": "儲存"
+    "btnSave": "儲存",
+    "audioDynamicRoleTransfer": "換乘線路"
   },
   "folderLineManager": {
     "through": "貫通",

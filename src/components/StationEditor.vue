@@ -1029,7 +1029,9 @@ export default {
               if (isDynamicPlaceholderItem(it.item) && canCheckDynamic) {
                 const roleKey = it.item.role
                 const stationForRole = getTargetStationByRole(roleKey)
-                const stationNameCandidates = getStationNameCandidatesByTargetDialect(stationForRole)
+                const stationNameCandidates = normalizeDynamicRoleKey(roleKey) === 'transfer'
+                  ? [String(it.item.name || '').trim()].filter(Boolean)
+                  : getStationNameCandidatesByTargetDialect(stationForRole)
                 const foundOk = await checkDynamicPlaceholderAudioMatch({
                   findAudioByStationName,
                   lineFileOrDir,
@@ -1142,7 +1144,9 @@ export default {
                   if (isDynamicPlaceholderItemRole(item) && canCheckDynamic) {
                     const roleKey = normalizeDynamicRoleKey(item.role)
                     const stationForRole = getTargetStationByRole(roleKey)
-                    const candidates = getStationNameCandidatesByTargetDialectForScan(stationForRole, dialectKey)
+                    const candidates = roleKey === 'transfer'
+                      ? [String(item.name || '').trim()].filter(Boolean)
+                      : getStationNameCandidatesByTargetDialectForScan(stationForRole, dialectKey)
                     const foundOk = await checkDynamicPlaceholderAudioMatch({
                       findAudioByStationName,
                       lineFileOrDir,
@@ -1352,7 +1356,8 @@ export default {
             : roleKey === 'current' ? t('stationEditor.audioDynamicRoleCurrent')
               : roleKey === 'door' ? t('stationEditor.audioDynamicDoorAuto')
               : roleKey === 'terminal' ? t('stationEditor.audioDynamicRoleTerminal')
-                : (roleKey || '')
+                : roleKey === 'transfer' ? t('stationEditor.audioDynamicRoleTransfer')
+                  : (roleKey || '')
 
       const doorSide = extra && typeof extra === 'object' ? (extra.doorSide || extra.door) : ''
       const payload = { role: roleKey, name: roleName, dialectKey: form.stationAudio.dynamicDialect || 'cmn' }
@@ -1514,6 +1519,8 @@ export default {
           const roleKey = normalizeDynamicRoleKey(rawRoleKey)
           const hasPath = !!(item.path || item.src || item.filePath)
           if (hasPath) continue
+          // 换乘线路由运行时按 xfer 逐条解析，导入阶段不做站名匹配
+          if (roleKey === 'transfer') continue
 
           const targetIdx = getDynamicTargetStationIndex(roleKey, runtimeIdx, lineStations, lineMeta)
           if (typeof targetIdx !== 'number' || targetIdx < 0 || targetIdx >= lineStations.length) continue
@@ -1779,6 +1786,8 @@ export default {
           const roleKey = normalizeDynamicRoleKey(rawRoleKey)
           const hasPath = !!(item.path || item.src || item.filePath)
           if (hasPath) continue
+          // 换乘线路由运行时按 xfer 逐条解析，导入阶段不做站名匹配
+          if (roleKey === 'transfer') continue
 
           const targetIdx = getDynamicTargetStationIndex(roleKey, runtimeIdx, lineStations, lineMeta)
           if (typeof targetIdx !== 'number' || targetIdx < 0 || targetIdx >= lineStations.length) continue
@@ -3513,6 +3522,9 @@ export default {
                     <div class="station-context-menu-item" @click.stop="runAndClose(() => addDynamicAudioPlaceholder(menuContext.audioDir || 'up', 'terminal'))">
                       <i class="fas fa-flag-checkered"></i> {{ t('stationEditor.audioDynamicRoleTerminal') }}
                     </div>
+                    <div class="station-context-menu-item" @click.stop="runAndClose(() => addDynamicAudioPlaceholder(menuContext.audioDir || 'up', 'transfer'))">
+                      <i class="fas fa-exchange-alt"></i> {{ t('stationEditor.audioDynamicRoleTransfer') }}
+                    </div>
                     <div class="station-context-menu-divider"></div>
                     <div class="station-context-menu-item" @click.stop="runAndClose(() => addDynamicAudioPlaceholder(menuContext.audioDir || 'up', 'door'))">
                       <i class="fas fa-door-open"></i> {{ t('stationEditor.audioDynamicDoorAuto') }}
@@ -3615,6 +3627,9 @@ export default {
                     </div>
                     <div class="station-context-menu-item" @click.stop="runAndClose(() => addDynamicAudioPlaceholder(menuContext.dir || 'up', 'terminal'))">
                       <i class="fas fa-flag-checkered"></i> {{ t('stationEditor.audioDynamicRoleTerminal') }}
+                    </div>
+                    <div class="station-context-menu-item" @click.stop="runAndClose(() => addDynamicAudioPlaceholder(menuContext.dir || 'up', 'transfer'))">
+                      <i class="fas fa-exchange-alt"></i> {{ t('stationEditor.audioDynamicRoleTransfer') }}
                     </div>
                     <div class="station-context-menu-divider"></div>
                     <div class="station-context-menu-item" @click.stop="runAndClose(() => addDynamicAudioPlaceholder(menuContext.dir || 'up', 'door'))">

@@ -4,6 +4,7 @@
  */
 import { calculateNextStationIndex } from '../utils/displayStationCalculator'
 import { collectPeerStationNamesForAudioMatch } from '../utils/stationAudioPeers.js'
+import { buildTransferNameCandidates } from '../utils/transferLineAudio.js'
 import { i18n } from '../locales/index.js'
 import { CLOUD_API_BASE } from './useCloudConfig.js'
 import { emitStationAudioEnd } from './stationAudioEvents.js'
@@ -1364,6 +1365,49 @@ export function useStationAudio(state) {
       return null
     }
 
+    // 换乘线路：用户在占位符“站名”里手填线路名，直接用站名匹配（数字线路自动生成多语言变体）
+    const resolveTransferItem = async (targetIdx) => {
+      if (targetIdx < 0 || targetIdx >= stations.length) return null
+      const rawName = String(item?.stationName || item?.targetName || item?.name || '').trim()
+      if (!rawName) return null
+      const lineFilePath = getLineDirOrFilePath()
+      const hasLocalResolver = typeof window !== 'undefined' && typeof window?.electronAPI?.lines?.findAudioByStationName === 'function' && !!lineFilePath
+      if (!hasLocalResolver) return null
+      const peerStationNames = collectPeerStationNamesForAudioMatch(stations)
+      const candidates = buildTransferNameCandidates(rawName, dialectKey, langKey)
+      for (const candidate of candidates) {
+        const cacheKey = `transfer::${lineFilePath}::${langKey}::${dialectKey}::${normalizeName(candidate)}`
+        let relativePath = ''
+        const cached = resolveCache.get(cacheKey)
+        if (cached && cached.path) relativePath = String(cached.path)
+        if (!relativePath) {
+          try {
+            const res = await window.electronAPI.lines.findAudioByStationName(lineFilePath, candidate, {
+              role: 'transfer',
+              languageKey: langKey,
+              dialectKey,
+              peerStationNames
+            })
+            if (res?.ok && typeof res.relativePath === 'string' && res.relativePath) {
+              relativePath = res.relativePath
+              resolveCache.set(cacheKey, { path: relativePath, name: candidate })
+            }
+          } catch (e) {}
+        }
+        if (relativePath) {
+          return { ...item, path: relativePath, name: rawName, role: 'transfer', dialectKey }
+        }
+      }
+      return null
+    }
+
+    if (role === 'transfer') {
+      const resolved = await resolveTransferItem(currentIdx)
+      if (resolved?.path) return resolved
+      const explicit = resolveWithIdx(currentIdx, { roleKey: role, allowNameMatch: false })
+      return explicit?.path ? explicit : item
+    }
+
     if (role === 'start' || role === 'terminal') {
       const startIdx = (typeof meta.startIdx === 'number' && meta.startIdx >= 0) ? meta.startIdx : 0
       const termIdx = (typeof meta.termIdx === 'number' && meta.termIdx >= 0) ? meta.termIdx : (stations.length - 1)
@@ -1869,10 +1913,13 @@ export function useStationAudio(state) {
       void (async () => {
         try {
           if (sessionId !== playSessionId) return
-          const nextItem = await resolvePlaceholderItem(nextRaw, dir, ctx)
-          if (!nextItem || !nextItem.path) return
-          if (sessionId !== playSessionId) return
-          await resolveAudioSource(lineFilePath, nextItem, { prefetch: true })
+          const nextResolved = await resolvePlaceholderItem(nextRaw, dir, ctx)
+          const nextItems = Array.isArray(nextResolved) ? nextResolved : (nextResolved ? [nextResolved] : [])
+          for (const nextItem of nextItems) {
+            if (!nextItem || !nextItem.path) continue
+            if (sessionId !== playSessionId) return
+            await resolveAudioSource(lineFilePath, nextItem, { prefetch: true })
+          }
         } catch (e) {}
       })()
     }
@@ -1900,7 +1947,9 @@ export function useStationAudio(state) {
       if (typeof window !== 'undefined' && typeof window.__stopCommonAudio === 'function') {
         try { window.__stopCommonAudio() } catch (e) {}
       }
-      const item = await resolvePlaceholderItem(raw, dir, ctx)
+      const resolvedRaw = await resolvePlaceholderItem(raw, dir, ctx)
+      const resolvedItems = Array.isArray(resolvedRaw) ? resolvedRaw : (resolvedRaw ? [resolvedRaw] : [])
+      for (const item of resolvedItems) {
       if (!item || !item.path) {
         skippedNoPlaceholder++
         continue
@@ -1980,6 +2029,7 @@ export function useStationAudio(state) {
       } catch (e) {
         errorCount++
         if (sessionId === playSessionId) audioDiagLog('warn', '[useStationAudio] play error', { itemPath: item.path, error: String(e && e.message ? e.message : e) })
+      }
       }
     }
     // 当前会话的串行列表播放结束

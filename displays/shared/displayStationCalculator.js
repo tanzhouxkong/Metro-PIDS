@@ -216,6 +216,28 @@ export function getFilteredStations(appData, dirType, options = {}) {
             ...station,
             originalIndex
         }));
+
+    // 短交路：只显示可停靠区间（meta.startIdx ~ meta.termIdx，含两端）
+    // 与显示器1/3 的 getNextValidSt 保持一致：用 min/max 限制，不做环线绕回。
+    const meta = appData.meta || {};
+    const toIdx = (value) => {
+        if (value === null || value === undefined || value === '') return NaN;
+        const n = Number(value);
+        return Number.isInteger(n) ? n : NaN;
+    };
+    const rawStart = toIdx(meta.startIdx);
+    const rawTerm = toIdx(meta.termIdx);
+    const hasShortStart = Number.isInteger(rawStart) && rawStart >= 0;
+    const hasShortTerm = Number.isInteger(rawTerm) && rawTerm >= 0;
+    if (hasShortStart || hasShortTerm) {
+        const sIdx = hasShortStart ? rawStart : 0;
+        const eIdx = hasShortTerm ? rawTerm : appData.stations.length - 1;
+        const minIdx = Math.min(sIdx, eIdx);
+        const maxIdx = Math.max(sIdx, eIdx);
+        filteredStations = filteredStations.filter(
+            (station) => station.originalIndex >= minIdx && station.originalIndex <= maxIdx
+        );
+    }
     
     // 如果启用方向过滤，应用 dock 限制
     if (filterByDirection) {
