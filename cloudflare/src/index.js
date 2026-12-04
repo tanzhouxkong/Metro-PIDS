@@ -128,7 +128,7 @@ function getCorsHeaders() {
   return {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Client-City,X-Client-Country,X-Device-Id'
+    'Access-Control-Allow-Headers': 'Content-Type,Authorization,X-Client-City,X-Client-Country,X-Device-Id,Range,If-None-Match,If-Modified-Since'
   };
 }
 
@@ -474,6 +474,73 @@ function getUtf8ByteLength(text) {
   }
 }
 
+function normalizeAudioRelPath(input) {
+  const rel = String(input || '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+/, '')
+    .replace(/^(\.\.\/)+/, '')
+    .replace(/\/{2,}/g, '/')
+    .trim();
+  return rel;
+}
+
+async function sha256Hex(input) {
+  const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * 规范化线路的云端音频索引（meta.cloudAudioIndex）
+ * 结构：{ "audio/xx.mp3": { key, hash, size, contentType } }
+ *
+ * 索引只保存元信息（每条约 100~200 字节），音频二进制另存为独立 KV 对象，
+ * 线路 JSON 因此始终很小，不需要再内嵌 base64 或大分片。
+ */
+function normalizeCloudAudioIndex(index) {
+  if (!index || typeof index !== 'object' || Array.isArray(index)) return null;
+  const out = {};
+  let count = 0;
+  for (const [rawPath, entry] of Object.entries(index)) {
+    if (typeof rawPath !== 'string' || !rawPath.trim()) continue;
+    const rel = normalizeAudioRelPath(rawPath);
+    if (!rel) continue;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const key = typeof entry.key === 'string' ? entry.key.trim() : '';
+    if (!key) continue;
+    const rawSize = Number(entry.size);
+    out[rel] = {
+      key,
+      hash: typeof entry.hash === 'string' ? entry.hash.trim() : '',
+      size: Number.isFinite(rawSize) && rawSize >= 0 ? rawSize : 0,
+      contentType: typeof entry.contentType === 'string' && entry.contentType.trim()
+        ? entry.contentType.trim()
+        : 'application/octet-stream'
+    };
+    count++;
+  }
+  return count > 0 ? out : null;
+}
+
+function lookupCloudAudioIndexEntry(index, relativePath) {
+  if (!index || typeof index !== 'object') return null;
+  const rel = normalizeAudioRelPath(relativePath);
+  if (!rel) return null;
+  const direct = index[rel];
+  if (direct && typeof direct === 'object') return direct;
+  const lower = rel.toLowerCase();
+  for (const [path, entry] of Object.entries(index)) {
+    if (String(path).toLowerCase() === lower && entry && typeof entry === 'object') return entry;
+  }
+  return null;
+}
+
+function collectCloudAudioObjectKeys(line) {
+  const index = normalizeCloudAudioIndex(line?.meta?.cloudAudioIndex);
+  if (!index) return [];
+  return Object.values(index).map((entry) => entry?.key).filter((key) => typeof key === 'string' && key.trim());
+}
+
 function splitAudioFilesForKv(audioMap, maxChunkBytes) {
   const entries = Object.entries(audioMap || {}).filter(([k, v]) => typeof k === 'string' && k && typeof v === 'string' && v);
   const chunks = [];
@@ -520,6 +587,22 @@ async function deleteShardKeys(env, keys) {
 async function hydrateRuntimeLineCloudAudio(env, line, options = {}) {
   const includeCloudAudioFiles = options?.includeCloudAudioFiles === true;
   if (!line || !line.meta || typeof line.meta !== 'object') return line;
+
+  // 新格式：音频二进制存放在独立 KV 对象中，线路里只有很小的 cloudAudioIndex。
+  // 这里绝不读取音频对象，也不合并历史分片，保证「取线路」与「取一条音频」都只读少量数据。
+  const audioIndex = normalizeCloudAudioIndex(line.meta.cloudAudioIndex);
+  if (audioIndex) {
+    const count = Object.keys(audioIndex).length;
+    line.meta.cloudAudioCount = count;
+    line.meta.cloudAudioSource = line.meta.cloudAudioSource || 'objects';
+    line.meta.cloudAudioAvailable = count > 0;
+    line.meta.audioStorage = 'objects';
+    delete line.meta.cloudAudioFiles;
+    delete line.meta.cloudAudioShardKeys;
+    delete line.meta.cloudAudioShardCount;
+    return line;
+  }
+
   if (line.meta.cloudAudioFiles && typeof line.meta.cloudAudioFiles === 'object') {
     if (!includeCloudAudioFiles) {
       line.meta.cloudAudioCount = Object.keys(line.meta.cloudAudioFiles).length;
@@ -532,6 +615,20 @@ async function hydrateRuntimeLineCloudAudio(env, line, options = {}) {
   const shardKeys = collectShardKeysFromLine(line);
   if (!shardKeys.length) {
     line.meta.cloudAudioAvailable = false;
+    return line;
+  }
+
+  if (!includeCloudAudioFiles) {
+    // 只返回可用性信息：不合并分片，避免「取一次线路」就把整条线路的音频读进内存
+    const storedCount = Number(line.meta.cloudAudioCount);
+    line.meta.cloudAudioCount = Number.isFinite(storedCount) && storedCount > 0
+      ? storedCount
+      : (Number(line.meta.cloudAudioShardCount) || shardKeys.length);
+    line.meta.cloudAudioCountEstimated = true;
+    line.meta.cloudAudioSource = line.meta.cloudAudioSource || 'embedded';
+    line.meta.cloudAudioAvailable = true;
+    line.meta.audioStorage = 'shards';
+    delete line.meta.cloudAudioFiles;
     return line;
   }
 
@@ -596,6 +693,19 @@ function decodeCloudAudioDataUrl(input) {
 
 const RUNTIME_AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']);
 
+function guessAudioContentType(name) {
+  const n = String(name || '').toLowerCase();
+  if (n.endsWith('.mp3')) return 'audio/mpeg';
+  if (n.endsWith('.wav')) return 'audio/wav';
+  if (n.endsWith('.ogg')) return 'audio/ogg';
+  if (n.endsWith('.opus')) return 'audio/opus';
+  if (n.endsWith('.m4a')) return 'audio/mp4';
+  if (n.endsWith('.aac')) return 'audio/aac';
+  if (n.endsWith('.flac')) return 'audio/flac';
+  if (n.endsWith('.weba') || n.endsWith('.webm')) return 'audio/webm';
+  return 'application/octet-stream';
+}
+
 function buildPeerNormSetForRuntimeAudioMatch(line, opts) {
   const set = new Set();
   const peers = opts && Array.isArray(opts.peerStationNames) ? opts.peerStationNames : [];
@@ -638,6 +748,8 @@ function buildRuntimeAudioEntriesFromCloudMap(cloudAudioFiles) {
 const RuntimeLinesHandler = {
   PREFIX: 'runtime:',
   AUDIO_PREFIX: 'runtime-audio:',
+  AUDIO_OBJECT_PREFIX: 'runtime-audio-object:',
+  AUDIO_OBJECT_MAX_BYTES: 24 * 1024 * 1024,
   KV_VALUE_LIMIT_BYTES: 26_214_400,
   SHARD_SAFE_LIMIT_BYTES: 20_000_000,
 
@@ -664,6 +776,14 @@ const RuntimeLinesHandler = {
           const metadataSize = Number(k?.metadata?.sizeBytes);
           const sizeBytes = Number.isFinite(metadataSize) && metadataSize >= 0 ? metadataSize : getUtf8ByteLength(raw);
           if (isCanonical || !linesByKey.has(norm)) {
+            const audioIndex = normalizeCloudAudioIndex(line?.meta?.cloudAudioIndex);
+            if (audioIndex) {
+              line.meta.cloudAudioCount = Object.keys(audioIndex).length;
+              line.meta.cloudAudioAvailable = true;
+              line.meta.cloudAudioSource = line.meta.cloudAudioSource || 'objects';
+              // 列表只需要计数，不必把每条音频的索引都发给客户端
+              delete line.meta.cloudAudioIndex;
+            }
             linesByKey.set(norm, line);
             lineSizesByKey.set(norm, sizeBytes);
           }
@@ -681,8 +801,8 @@ const RuntimeLinesHandler = {
     return { lines: Array.from(linesByKey.values()), lineSizes };
   },
 
-  // GET /runtime/lines/:lineName - 获取单个运控线路
-  async get(env, lineName, options = {}) {
+  // 读取原始线路数据（不做音频 hydrate），供 get / getAudio 复用
+  async readRawLine(env, lineName) {
     const norm = normalizeRuntimeLineName(lineName);
     const key = this.PREFIX + norm;
     let raw = await env.LINES.get(key);
@@ -716,55 +836,267 @@ const RuntimeLinesHandler = {
     if (!line) {
       throw { status: 500, error: '运控线路数据格式无效' };
     }
+    return line;
+  },
+
+  // GET /runtime/lines/:lineName - 获取单个运控线路
+  async get(env, lineName, options = {}) {
+    const line = await this.readRawLine(env, lineName);
     return await hydrateRuntimeLineCloudAudio(env, line, {
       includeCloudAudioFiles: options?.includeCloudAudioFiles === true
     });
   },
 
   // GET /runtime/lines/:lineName/audio?path=audio/xx.mp3
-  async getAudio(env, lineName, relativePath) {
-    const rel = String(relativePath || '')
-      .replace(/\\/g, '/')
-      .replace(/^\/+/, '')
-      .replace(/^(\.\.\/)+/, '')
-      .trim();
+  // 新格式：先查线路里的 cloudAudioIndex，直接读取单个 KV 音频对象（不再合并分片），
+  // 并用 Cache API 做边缘缓存；老格式（内嵌 base64 / 分片）继续兼容。
+  async getAudio(env, lineName, relativePath, request = null) {
+    const rel = normalizeAudioRelPath(relativePath);
     if (!rel) throw { status: 400, error: '缺少音频路径参数 path' };
 
-    const line = await this.get(env, lineName, { includeCloudAudioFiles: true });
-    const cloudAudioFiles = line?.meta?.cloudAudioFiles;
-    if (!cloudAudioFiles || typeof cloudAudioFiles !== 'object') {
-      throw { status: 404, error: '线路未包含云端音频' };
-    }
-    const payload = cloudAudioFiles[rel] || cloudAudioFiles[rel.toLowerCase()] || null;
-    if (!payload || typeof payload !== 'string') {
-      throw { status: 404, error: '音频不存在' };
-    }
-    const decoded = decodeCloudAudioDataUrl(payload);
-    if (!decoded || !decoded.bytes) {
-      throw { status: 500, error: '音频数据格式无效' };
+    const line = await this.readRawLine(env, lineName);
+    const audioIndex = normalizeCloudAudioIndex(line?.meta?.cloudAudioIndex);
+    const entry = audioIndex ? lookupCloudAudioIndexEntry(audioIndex, rel) : null;
+
+    if (entry && entry.key) {
+      return this.getAudioObject(env, lineName, rel, entry, request);
     }
 
-    return new Response(decoded.bytes, {
-      status: 200,
+    // 兼容老数据 1：线路里直接内嵌 base64
+    const inlineFiles = line?.meta?.cloudAudioFiles;
+    if (inlineFiles && typeof inlineFiles === 'object') {
+      const payload = inlineFiles[rel] || inlineFiles[rel.toLowerCase()] || null;
+      if (payload && typeof payload === 'string') {
+        const decoded = decodeCloudAudioDataUrl(payload);
+        if (!decoded || !decoded.bytes) {
+          throw { status: 500, error: '音频数据格式无效' };
+        }
+        return new Response(decoded.bytes, {
+          status: 200,
+          headers: {
+            'Content-Type': decoded.contentType || 'application/octet-stream',
+            'Cache-Control': 'public, max-age=86400'
+          }
+        });
+      }
+    }
+
+    // 兼容老数据 2：分片存储。逐个分片读取并命中即返回，
+    // 避免一次性把所有分片合并进内存（这也是旧版播放延迟高的主要原因）。
+    const shardKeys = collectShardKeysFromLine(line);
+    const lowerRel = rel.toLowerCase();
+    for (const shardKey of shardKeys) {
+      const shardRaw = await env.LINES.get(shardKey);
+      if (!shardRaw) continue;
+      let shard = null;
+      try {
+        shard = JSON.parse(shardRaw);
+      } catch {
+        continue;
+      }
+      if (!shard || typeof shard !== 'object') continue;
+      const payload = shard[rel] || shard[lowerRel] || null;
+      if (!payload || typeof payload !== 'string') continue;
+      const decoded = decodeCloudAudioDataUrl(payload);
+      if (!decoded || !decoded.bytes) {
+        throw { status: 500, error: '音频数据格式无效' };
+      }
+      return new Response(decoded.bytes, {
+        status: 200,
+        headers: {
+          'Content-Type': decoded.contentType || 'application/octet-stream',
+          'Cache-Control': 'public, max-age=86400'
+        }
+      });
+    }
+
+    if (audioIndex) {
+      throw { status: 404, error: '音频不存在（线路音频索引中没有该路径）' };
+    }
+    if (!shardKeys.length && !inlineFiles) {
+      throw { status: 404, error: '线路未包含云端音频' };
+    }
+    throw { status: 404, error: '音频不存在' };
+  },
+
+  // 读取单个音频对象 + 边缘缓存 + Range 支持
+  async getAudioObject(env, lineName, relPath, entry, request = null) {
+    const norm = normalizeRuntimeLineName(lineName);
+    const contentType = entry.contentType || 'application/octet-stream';
+    const hash = entry.hash || '';
+    const rangeHeader = request?.headers?.get?.('Range') || '';
+    const baseHeaders = {
+      'Content-Type': contentType,
+      'Cache-Control': hash ? 'public, max-age=31536000, immutable' : 'public, max-age=3600',
+      'ETag': hash ? `"${hash}"` : `"${entry.key}"`,
+      'Accept-Ranges': 'bytes',
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Expose-Headers': 'Content-Length,Content-Range,ETag'
+    };
+
+    // 完整请求优先命中边缘缓存（不再读 KV）
+    // 缓存键用请求自身的 origin + 内容哈希，保证在同一个 zone 内可缓存、且内容变化自动失效。
+    let cacheOrigin = '';
+    try {
+      cacheOrigin = new URL(request?.url || '').origin;
+    } catch {
+      cacheOrigin = '';
+    }
+    const cacheKey = (!rangeHeader && hash && cacheOrigin)
+      ? new Request(`${cacheOrigin}/__edge-audio-cache/${encodeURIComponent(norm)}/${hash}`)
+      : null;
+    if (cacheKey) {
+      try {
+        const cached = await caches.default.match(cacheKey);
+        if (cached) return cached;
+      } catch {
+        // 缓存不可用时忽略
+      }
+    }
+
+    const bytes = await env.LINES.get(entry.key, { type: 'arrayBuffer' });
+    if (!bytes || !bytes.byteLength) {
+      throw { status: 404, error: '音频对象不存在（可能已被清理，请重新上传线路）' };
+    }
+
+    const total = bytes.byteLength;
+
+    if (!rangeHeader) {
+      if (cacheKey) {
+        try {
+          const res = new Response(bytes, { status: 200, headers: baseHeaders });
+          await caches.default.put(cacheKey, res.clone());
+          return res;
+        } catch {
+          // 写入缓存失败时直接返回
+        }
+      }
+      return new Response(bytes, { status: 200, headers: baseHeaders });
+    }
+
+    const match = /^bytes=(\d*)-(\d*)$/i.exec(String(rangeHeader).trim());
+    if (!match) {
+      return new Response(bytes, { status: 200, headers: baseHeaders });
+    }
+    let start = match[1] === '' ? -1 : Number(match[1]);
+    let end = match[2] === '' ? -1 : Number(match[2]);
+    if (start < 0 && end < 0) {
+      return new Response(bytes, { status: 200, headers: baseHeaders });
+    }
+    if (start < 0) {
+      start = Math.max(0, total - end);
+      end = total - 1;
+    } else if (end < 0 || end >= total) {
+      end = total - 1;
+    }
+    if (start > end || start >= total) {
+      return new Response(null, {
+        status: 416,
+        headers: { ...baseHeaders, 'Content-Range': `bytes */${total}` }
+      });
+    }
+    const slice = bytes.slice(start, end + 1);
+    return new Response(slice, {
+      status: 206,
       headers: {
-        'Content-Type': decoded.contentType || 'application/octet-stream',
-        'Cache-Control': 'public, max-age=86400'
+        ...baseHeaders,
+        'Content-Range': `bytes ${start}-${end}/${total}`,
+        'Content-Length': String(slice.byteLength)
       }
     });
+  },
+
+  // PUT /runtime/lines/:lineName/audio?path=audio/xx.mp3 （请求体为原始音频二进制）
+  // 客户端按文件逐个上传，Worker 端一次性写入 KV 对象，全程不出现 base64 / 大 JSON，
+  // 所以浏览器端内存峰值只与「单个最大音频」有关，而不是整条线路。
+  async putAudioObject(env, lineName, relativePath, request) {
+    const norm = normalizeRuntimeLineName(lineName);
+    if (!norm) throw { status: 400, error: '缺少有效的线路名称' };
+    const rel = normalizeAudioRelPath(relativePath);
+    if (!rel) throw { status: 400, error: '缺少音频路径参数 path' };
+    if (rel.length > 512) throw { status: 400, error: '音频路径过长' };
+
+    // 先看 Content-Length，避免把超大文件整体读进内存再报错
+    const declaredLength = Number(request.headers.get('Content-Length'));
+    if (Number.isFinite(declaredLength) && declaredLength > this.AUDIO_OBJECT_MAX_BYTES) {
+      throw {
+        status: 413,
+        error: `单个音频 ${(declaredLength / 1024 / 1024).toFixed(2)}MB 超过上限 ${(this.AUDIO_OBJECT_MAX_BYTES / 1024 / 1024).toFixed(0)}MB，请压缩后上传（建议 MP3/Opus/AAC）`
+      };
+    }
+
+    const bytes = await request.arrayBuffer();
+    const size = bytes.byteLength;
+    if (!size) throw { status: 400, error: '音频内容为空' };
+    if (size > this.AUDIO_OBJECT_MAX_BYTES) {
+      throw {
+        status: 413,
+        error: `单个音频 ${(size / 1024 / 1024).toFixed(2)}MB 超过上限 ${(this.AUDIO_OBJECT_MAX_BYTES / 1024 / 1024).toFixed(0)}MB，请压缩后上传（建议 MP3/Opus/AAC）`
+      };
+    }
+
+    const rawContentType = String(request.headers.get('Content-Type') || '').split(';')[0].trim();
+    const contentType = rawContentType && rawContentType !== 'application/octet-stream'
+      ? rawContentType
+      : guessAudioContentType(rel);
+
+    const pathHash = (await sha256Hex(`${norm}\n${rel.toLowerCase()}`)).slice(0, 24);
+    const contentHash = (await sha256Hex(bytes)).slice(0, 24);
+    const key = `${this.AUDIO_OBJECT_PREFIX}${norm}:${pathHash}-${contentHash}`;
+
+    await env.LINES.put(key, bytes, {
+      metadata: {
+        type: 'runtime-audio-object',
+        lineName: norm,
+        path: rel,
+        contentType,
+        hash: contentHash,
+        sizeBytes: size,
+        updatedAt: Date.now()
+      }
+    });
+
+    return {
+      ok: true,
+      path: rel,
+      key,
+      hash: contentHash,
+      size: size,
+      contentType
+    };
   },
 
   // POST /runtime/lines/:lineName/find-audio { stationName, opts }
   async findAudioByStationName(env, lineName, stationName, opts = {}) {
     const name = String(stationName || '').trim();
     if (!name) return { ok: false, error: 'invalid-stationName' };
-    const line = await this.get(env, lineName, { includeCloudAudioFiles: true });
-    const cloudAudioFiles = line?.meta?.cloudAudioFiles;
+    const line = await this.get(env, lineName);
+
+    // 新格式：只需要索引里的路径（不读取任何音频二进制）
+    const audioIndex = normalizeCloudAudioIndex(line?.meta?.cloudAudioIndex);
+    if (audioIndex) {
+      const asMap = {};
+      for (const path of Object.keys(audioIndex)) asMap[path] = path;
+      const entries = buildRuntimeAudioEntriesFromCloudMap(asMap);
+      if (!entries.length) return { ok: false, error: 'no-audio-entries' };
+      const peerNormsSet = buildPeerNormSetForRuntimeAudioMatch(line, opts || {});
+      const matcherConfig = await DynamicAudioMatcherConfigHandler.get(env);
+      return findAudioByStationNameFromIndex({
+        entries,
+        stationName: name,
+        opts: { ...(opts || {}), matcherRules: matcherConfig },
+        peerNormsSet
+      });
+    }
+
+    const hydrated = await this.get(env, lineName, { includeCloudAudioFiles: true });
+    const cloudAudioFiles = hydrated?.meta?.cloudAudioFiles;
     if (!cloudAudioFiles || typeof cloudAudioFiles !== 'object') {
       return { ok: false, error: 'no-audio-entries' };
     }
     const entries = buildRuntimeAudioEntriesFromCloudMap(cloudAudioFiles);
     if (!entries.length) return { ok: false, error: 'no-audio-entries' };
-    const peerNormsSet = buildPeerNormSetForRuntimeAudioMatch(line, opts || {});
+    const peerNormsSet = buildPeerNormSetForRuntimeAudioMatch(hydrated, opts || {});
     const matcherConfig = await DynamicAudioMatcherConfigHandler.get(env);
     return findAudioByStationNameFromIndex({
       entries,
@@ -789,21 +1121,45 @@ const RuntimeLinesHandler = {
     const key = this.PREFIX + bodyNorm;
     const existingRaw = await env.LINES.get(key);
     let oldShardKeys = [];
+    let oldAudioObjectKeys = [];
     if (existingRaw) {
       try {
         const existingParsed = JSON.parse(existingRaw);
         const existingLine = extractLineData(existingParsed);
         oldShardKeys = collectShardKeysFromLine(existingLine);
+        oldAudioObjectKeys = collectCloudAudioObjectKeys(existingLine);
       } catch {
         oldShardKeys = [];
+        oldAudioObjectKeys = [];
       }
+    }
+
+    // 新格式：只有索引，音频二进制在独立 KV 对象里；线路 JSON 保持很小
+    let audioIndex = normalizeCloudAudioIndex(line.meta.cloudAudioIndex);
+    let audioObjectKeys = [];
+    let audioObjectBytes = 0;
+    if (audioIndex) {
+      audioObjectKeys = Object.values(audioIndex).map((entry) => entry.key);
+      for (const entry of Object.values(audioIndex)) audioObjectBytes += Number(entry.size) || 0;
+      line.meta.cloudAudioIndex = audioIndex;
+      line.meta.cloudAudioCount = Object.keys(audioIndex).length;
+      line.meta.cloudAudioBytes = audioObjectBytes;
+      line.meta.cloudAudioSource = line.meta.cloudAudioSource || 'objects';
+      line.meta.cloudAudioAvailable = true;
+      line.meta.audioStorage = 'objects';
+      delete line.meta.cloudAudioFiles;
+      delete line.meta.cloudAudioShardKeys;
+      delete line.meta.cloudAudioShardCount;
+    } else if (line.meta.cloudAudioIndex) {
+      // 索引格式无效（没有可用条目）时丢弃，避免线路一直带着坏索引
+      delete line.meta.cloudAudioIndex;
     }
 
     const originalRaw = JSON.stringify(line);
     let rawToStore = originalRaw;
     let lineToStore = line;
     let shardKeys = [];
-    let storageMode = 'inline';
+    let storageMode = audioIndex ? 'objects' : 'inline';
 
     if (getUtf8ByteLength(originalRaw) > this.KV_VALUE_LIMIT_BYTES) {
       const cloudAudioFiles = line?.meta?.cloudAudioFiles;
@@ -851,6 +1207,7 @@ const RuntimeLinesHandler = {
         sizeBytes,
         storageMode,
         shardCount: shardKeys.length,
+        audioObjectCount: audioObjectKeys.length,
         updatedAt: Date.now()
       }
     });
@@ -860,12 +1217,26 @@ const RuntimeLinesHandler = {
       await deleteShardKeys(env, staleShardKeys);
     }
 
+    // 清理本次上传之外的旧音频对象，避免 KV 里堆积无用二进制。
+    // 只清理本线路命名空间下的对象：复制出来的线路会引用源线路的对象，
+    // 若把这些 key 一起删掉，源线路的音频会被误删。
+    const newKeySet = new Set(audioObjectKeys);
+    const ownObjectPrefix = `${this.AUDIO_OBJECT_PREFIX}${bodyNorm}:`;
+    const staleAudioObjectKeys = oldAudioObjectKeys.filter(
+      (k) => !newKeySet.has(k) && k.startsWith(ownObjectPrefix)
+    );
+    if (staleAudioObjectKeys.length) {
+      await deleteShardKeys(env, staleAudioObjectKeys);
+    }
+
     return {
       ok: true,
       line: lineToStore,
       sizeBytes,
       storageMode,
-      shardCount: shardKeys.length
+      shardCount: shardKeys.length,
+      audioObjectCount: audioObjectKeys.length,
+      audioObjectBytes
     };
   },
 
@@ -925,12 +1296,16 @@ const RuntimeLinesHandler = {
         for (const shardKey of collectShardKeysFromLine(canonicalLine)) {
           collectDeleteTargets.add(shardKey);
         }
+        for (const objectKey of collectCloudAudioObjectKeys(canonicalLine)) {
+          collectDeleteTargets.add(objectKey);
+        }
       } catch {
         // ignore
       }
     }
 
     await env.LINES.delete(canonicalKey);
+    const objectKeysInUseByOthers = new Set();
     let cursor = null;
     do {
       const opts = { prefix: this.PREFIX, limit: 1000 };
@@ -948,7 +1323,15 @@ const RuntimeLinesHandler = {
             for (const shardKey of collectShardKeysFromLine(line)) {
               collectDeleteTargets.add(shardKey);
             }
+            for (const objectKey of collectCloudAudioObjectKeys(line)) {
+              collectDeleteTargets.add(objectKey);
+            }
             await env.LINES.delete(k.name);
+          } else {
+            // 复制/共享线路可能引用同一个音频对象，删除前先确认没有其他线路在用
+            for (const objectKey of collectCloudAudioObjectKeys(line)) {
+              objectKeysInUseByOthers.add(objectKey);
+            }
           }
         } catch {
           // 忽略损坏的数据
@@ -957,7 +1340,12 @@ const RuntimeLinesHandler = {
       cursor = (list.list_complete === true || list.listComplete === true) ? null : (list.cursor || null);
     } while (cursor);
 
-    await deleteShardKeys(env, Array.from(collectDeleteTargets).filter((k) => k.startsWith(this.AUDIO_PREFIX)));
+    const audioTargets = Array.from(collectDeleteTargets).filter((k) => {
+      if (k.startsWith(this.AUDIO_PREFIX)) return true;
+      if (k.startsWith(this.AUDIO_OBJECT_PREFIX)) return !objectKeysInUseByOthers.has(k);
+      return false;
+    });
+    await deleteShardKeys(env, audioTargets);
     return { ok: true };
   }
 };
@@ -2684,6 +3072,7 @@ async function handleRequest(request, env) {
           { method: 'GET', path: '/runtime/lines', description: '' },
           { method: 'GET', path: '/runtime/lines/:lineName', description: '' },
           { method: 'GET', path: '/runtime/lines/:lineName/audio?path=audio/xx.mp3', description: '' },
+          { method: 'PUT', path: '/runtime/lines/:lineName/audio?path=audio/xx.mp3', description: '上传单个音频（原始二进制，需 CLOUD_TOKEN）' },
           { method: 'POST', path: '/runtime/lines/:lineName/find-audio', description: '按站名动态匹配云端音频相对路径' },
           { method: 'GET', path: '/dynamic-audio/matcher-config', description: '获取动态音频匹配规则配置' },
           { method: 'PUT', path: '/dynamic-audio/matcher-config', description: '更新动态音频匹配规则配置' },
@@ -2797,18 +3186,34 @@ async function handleRequest(request, env) {
       }
       return json(await RuntimeLinesHandler.uploadShard(env, lineName, body), 200, corsHeaders);
     }
-    if (pathname.startsWith('/runtime/lines/') && pathname.endsWith('/audio') && method === 'GET') {
+    if (pathname.startsWith('/runtime/lines/') && pathname.endsWith('/audio')) {
       const lineName = decodeURIComponent(pathname.slice('/runtime/lines/'.length, -('/audio'.length)));
       const relPath = url.searchParams.get('path') || '';
-      try {
-        const audioRes = await RuntimeLinesHandler.getAudio(env, lineName, relPath);
-        const headers = new Headers(audioRes.headers || {});
-        Object.entries(corsHeaders).forEach(([k, v]) => headers.set(k, v));
-        return new Response(audioRes.body, { status: audioRes.status, headers });
-      } catch (e) {
-        const status = (e && e.status) ? e.status : 500;
-        const error = (e && e.error) ? e.error : String(e);
-        return json({ ok: false, error }, status, corsHeaders);
+      if (method === 'PUT') {
+        if (!checkWriteAuth(request, env)) {
+          return json({ ok: false, error: 'Unauthorized' }, 401, corsHeaders);
+        }
+        try {
+          const result = await RuntimeLinesHandler.putAudioObject(env, lineName, relPath, request);
+          return json(result, 200, corsHeaders);
+        } catch (e) {
+          const status = (e && e.status) ? e.status : 500;
+          const error = (e && e.error) ? e.error : String(e);
+          return json({ ok: false, error }, status, corsHeaders);
+        }
+      }
+      if (method === 'GET' || method === 'HEAD') {
+        try {
+          const audioRes = await RuntimeLinesHandler.getAudio(env, lineName, relPath, request);
+          const headers = new Headers(audioRes.headers || {});
+          Object.entries(corsHeaders).forEach(([k, v]) => headers.set(k, v));
+          const body = method === 'HEAD' ? null : audioRes.body;
+          return new Response(body, { status: audioRes.status, headers });
+        } catch (e) {
+          const status = (e && e.status) ? e.status : 500;
+          const error = (e && e.error) ? e.error : String(e);
+          return json({ ok: false, error }, status, corsHeaders);
+        }
       }
     }
     if (pathname.startsWith('/runtime/lines/') && pathname.endsWith('/find-audio') && method === 'POST') {

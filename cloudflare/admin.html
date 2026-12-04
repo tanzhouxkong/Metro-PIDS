@@ -8,6 +8,8 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23667eea'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' font-size='10' fill='%23fff' font-weight='bold'%3EMP%3C/text%3E%3C/svg%3E" type="image/svg+xml" />
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <!-- zip.js：按条目流式解压 MPL，避免把整包 + 全部音频一次性读进内存 -->
+  <script src="vendor/zip.min.js" onerror="this.onerror=null;var s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/@zip.js/zip.js@2.8.21/dist/zip.min.js';document.head.appendChild(s);"></script>
   
   <style>
     /* =========================================
@@ -1306,6 +1308,41 @@
       return data;
     }
     
+    /**
+     * 上传单个音频对象到 Worker（请求体为原始二进制，不经过 base64 / 大 JSON）。
+     * 一个文件一个请求：浏览器内存峰值只与「当前这一个音频」有关。
+     */
+    async function uploadRuntimeAudioObject(config, lineName, relativePath, blob, mime) {
+      const base = String(config?.apiBase || '').replace(/\/+$/, '');
+      if (!base) throw new Error('请先设置 API 地址');
+      const url = `${base}/runtime/lines/${encodeURIComponent(lineName)}/audio?path=${encodeURIComponent(relativePath)}`;
+      const headers = {
+        'Content-Type': mime || blob?.type || 'application/octet-stream',
+        'Accept': 'application/json'
+      };
+      if (config.token) headers['Authorization'] = `Bearer ${config.token}`;
+
+      let res;
+      try {
+        res = await fetch(url, { method: 'PUT', headers, body: blob });
+      } catch (e) {
+        throw new Error(`音频上传网络失败：${e?.message || e}`);
+      }
+
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (_) { data = text; }
+
+      if (!res.ok) {
+        if (res.status === 404 || res.status === 405) {
+          throw new Error(`服务器不支持单文件音频上传（HTTP ${res.status}），请先部署新版 Cloudflare Worker（cloudflare/src/index.js）`);
+        }
+        throw new Error((data && (data.error || data.message)) || `HTTP ${res.status}: ${text}`);
+      }
+      if (!data || !data.key) throw new Error('音频上传返回数据无效');
+      return data;
+    }
+
     // 状态显示
     function showStatus(elementId, message, type = 'info') {
       const el = document.getElementById(elementId);
@@ -1339,33 +1376,51 @@
       return `${(b / (1024 * 1024)).toFixed(2)} MB`;
     }
 
-    function splitCloudAudioFilesBySize(cloudAudioFiles, maxBytes = 4 * 1024 * 1024) {
-      const entries = Object.entries(cloudAudioFiles || {}).filter(([k, v]) => typeof k === 'string' && k && typeof v === 'string' && v);
-      const chunks = [];
-      let current = {};
-
-      const byteLen = (obj) => new TextEncoder().encode(JSON.stringify(obj)).byteLength;
-
-      for (const [pathKey, dataUrl] of entries) {
-        current[pathKey] = dataUrl;
-        if (byteLen(current) <= maxBytes) continue;
-
-        delete current[pathKey];
-        if (Object.keys(current).length === 0) {
-          throw new Error(`单个音频过大，无法分片上传：${pathKey}`);
-        }
-        chunks.push(current);
-        current = { [pathKey]: dataUrl };
-
-        if (byteLen(current) > maxBytes) {
-          throw new Error(`单个音频超过分片大小限制：${pathKey}`);
-        }
-      }
-
-      if (Object.keys(current).length > 0) chunks.push(current);
-      return chunks;
+    function normalizeAudioPath(p) {
+      return String(p || '')
+        .replace(/\\/g, '/')
+        .replace(/^\.\//, '')
+        .replace(/^\/+/, '');
     }
-    
+
+    function getMimeByExt(name) {
+      const n = String(name || '').toLowerCase();
+      if (n.endsWith('.mp3')) return 'audio/mpeg';
+      if (n.endsWith('.wav')) return 'audio/wav';
+      if (n.endsWith('.ogg')) return 'audio/ogg';
+      if (n.endsWith('.opus')) return 'audio/opus';
+      if (n.endsWith('.m4a')) return 'audio/mp4';
+      if (n.endsWith('.aac')) return 'audio/aac';
+      if (n.endsWith('.flac')) return 'audio/flac';
+      if (n.endsWith('.wma')) return 'audio/x-ms-wma';
+      if (n.endsWith('.amr')) return 'audio/amr';
+      if (n.endsWith('.ape')) return 'audio/ape';
+      if (n.endsWith('.weba') || n.endsWith('.webm')) return 'audio/webm';
+      return 'application/octet-stream';
+    }
+
+    /**
+     * 校验并规范化音频索引（只保留必要字段），用于「上传的 JSON 自带索引」的情况。
+     */
+    function normalizeRuntimeAudioIndex(index) {
+      if (!index || typeof index !== 'object' || Array.isArray(index)) return null;
+      const out = {};
+      for (const [rawPath, entry] of Object.entries(index)) {
+        const rel = normalizeAudioPath(rawPath);
+        if (!rel) continue;
+        if (!entry || typeof entry !== 'object' || !entry.key) continue;
+        out[rel] = {
+          key: String(entry.key),
+          hash: typeof entry.hash === 'string' ? entry.hash : '',
+          size: Number(entry.size) || 0,
+          contentType: typeof entry.contentType === 'string' && entry.contentType
+            ? entry.contentType
+            : getMimeByExt(rel)
+        };
+      }
+      return Object.keys(out).length > 0 ? out : null;
+    }
+
     // 标签页切换
     document.querySelectorAll('.tab').forEach(tab => {
       tab.addEventListener('click', () => {
@@ -1738,45 +1793,68 @@
         return { line, embeddedAudioList: [], embeddedAudioBytes: 0 };
       }
 
-      // MPL/ZIP：读取包内 line.json（或第一个 json）
+      // MPL/ZIP：用 zip.js 按条目流式读取。
+      // 不再 file.arrayBuffer() 整包载入，也不再把每个音频转成 base64 塞进 JSON。
       if (lowerName.endsWith('.mpl') || lowerName.endsWith('.zip')) {
-        if (typeof JSZip === 'undefined') {
-          throw new Error('缺少 JSZip，无法解析 MPL 文件');
+        const zipLib = window.zip;
+        if (!zipLib || typeof zipLib.ZipReader !== 'function') {
+          throw new Error('缺少 zip.js（vendor/zip.min.js），无法解析 MPL 文件');
         }
-        const ab = await file.arrayBuffer();
-        const zip = await JSZip.loadAsync(ab);
-        const names = Object.keys(zip.files || {});
-        if (!names.length) throw new Error(`文件 ${file.name} 为空压缩包`);
 
-        let target = names.find(n => n && !zip.files[n].dir && n.toLowerCase() === 'line.json');
-        if (!target) {
-          target = names.find(n => n && !zip.files[n].dir && n.toLowerCase().endsWith('.json'));
+        const reader = new zipLib.ZipReader(new zipLib.BlobReader(file));
+        let inputEntries;
+        try {
+          inputEntries = (await reader.getEntries())
+            .filter((entry) => entry && !entry.directory && entry.filename);
+        } catch (e) {
+          try { await reader.close(); } catch (_) {}
+          throw new Error(`无法读取压缩包 ${file.name}：${e?.message || e}`);
         }
-        if (!target) {
+        if (!inputEntries.length) {
+          try { await reader.close(); } catch (_) {}
+          throw new Error(`文件 ${file.name} 为空压缩包`);
+        }
+
+        let lineEntry = inputEntries.find((entry) => String(entry.filename).toLowerCase() === 'line.json');
+        if (!lineEntry) {
+          lineEntry = inputEntries.find((entry) => String(entry.filename).toLowerCase().endsWith('.json'));
+        }
+        if (!lineEntry) {
+          try { await reader.close(); } catch (_) {}
           throw new Error(`文件 ${file.name} 中未找到 JSON（line.json）`);
         }
 
-        const text = await zip.files[target].async('string');
+        let text = '';
+        try {
+          text = await lineEntry.getData(new zipLib.TextWriter());
+        } catch (e) {
+          try { await reader.close(); } catch (_) {}
+          throw new Error(`读取 ${lineEntry.filename} 失败：${e?.message || e}`);
+        }
         const parsed = tryParseJsonText(text);
         if (!parsed) {
-          throw new Error(`文件 ${file.name} 的 ${target} 不是有效 JSON`);
+          try { await reader.close(); } catch (_) {}
+          throw new Error(`文件 ${file.name} 的 ${lineEntry.filename} 不是有效 JSON`);
         }
         const line = extractRuntimeLineData(parsed);
-        if (!line) throw new Error(`文件 ${file.name} 的 ${target} 中未找到有效线路数据`);
+        if (!line) {
+          try { await reader.close(); } catch (_) {}
+          throw new Error(`文件 ${file.name} 的 ${lineEntry.filename} 中未找到有效线路数据`);
+        }
 
         const referencedAudio = collectAudioPathsFromLine(line);
+        const lineEntryName = String(lineEntry.filename).toLowerCase();
 
-        // 提取压缩包内音频并内嵌：
+        // 需要上传的音频：
         // 1) 常见音频后缀
         // 2) 位于 audio/ 或 mp/ 目录（即使后缀不标准）
         // 3) 被 line.json 中路径引用（大小写不敏感）
-        const audioEntries = names.filter((n) => {
-          if (!n || zip.files[n].dir) return false;
-          const normalized = normalizeAudioPath(n).toLowerCase();
-          if (normalized === 'line.json') return false;
+        const audioEntries = inputEntries.filter((entry) => {
+          const normalized = normalizeAudioPath(entry.filename);
+          if (!normalized || normalized.toLowerCase() === lineEntryName) return false;
           if (isAudioFileName(normalized)) return true;
           if (/^audio[^/]*\//i.test(normalized) || /^mp[^/]*\//i.test(normalized)) return true;
-          if (referencedAudio.has(normalized)) return true;
+          if (referencedAudio.has(normalized) || referencedAudio.has(normalized.toLowerCase())) return true;
 
           const noAudioPrefix = normalized.replace(/^audio[^/]*\//i, '');
           const noMpPrefix = normalized.replace(/^mp[^/]*\//i, '');
@@ -1787,40 +1865,29 @@
           return false;
         });
 
-        if (audioEntries.length > 0) {
-          const cloudAudioFiles = {};
-          let cloudAudioBytes = 0;
-          const embeddedAudioList = [];
-          for (const entryName of audioEntries) {
-            const normalizedPath = normalizeAudioPath(entryName);
-            try {
-              const base64 = await zip.files[entryName].async('base64');
-              if (!base64) continue;
-              const mime = getMimeByExt(normalizedPath);
-              const dataUrl = `data:${mime};base64,${base64}`;
-              const sizeBytes = Math.floor((base64.length * 3) / 4);
-              cloudAudioFiles[normalizedPath] = dataUrl;
-              cloudAudioBytes += sizeBytes;
-              embeddedAudioList.push({ path: normalizedPath, bytes: sizeBytes });
-            } catch (e) {
-              console.warn('[runtime-upload] 提取音频失败:', entryName, e);
-            }
-          }
-
-          if (!line.meta || typeof line.meta !== 'object') line.meta = {};
-          line.meta.cloudAudioFiles = cloudAudioFiles;
-          line.meta.cloudAudioCount = Object.keys(cloudAudioFiles).length;
-          line.meta.cloudAudioBytes = cloudAudioBytes;
-          line.meta.cloudAudioSource = 'embedded';
-
-          return {
-            line,
-            embeddedAudioList,
-            embeddedAudioBytes: cloudAudioBytes
-          };
+        const MAX_SINGLE_AUDIO_BYTES = 24 * 1024 * 1024;
+        const oversized = audioEntries.find((entry) => Number(entry.uncompressedSize) > MAX_SINGLE_AUDIO_BYTES);
+        if (oversized) {
+          try { await reader.close(); } catch (_) {}
+          throw new Error(
+            `音频 ${normalizeAudioPath(oversized.filename)} 解压后约 ${formatBytes(oversized.uncompressedSize)}，` +
+            `超过单文件上限 ${formatBytes(MAX_SINGLE_AUDIO_BYTES)}。请压缩为 MP3/Opus/AAC 后重新打包上传`
+          );
         }
 
-        return { line, embeddedAudioList: [], embeddedAudioBytes: 0 };
+        return {
+          line,
+          // 延迟解压：上传循环里逐个 entry.getData()，同一时刻内存里只有一个音频
+          audioEntries: audioEntries.map((entry) => ({
+            name: normalizeAudioPath(entry.filename),
+            entry
+          })),
+          close: async () => {
+            try { await reader.close(); } catch (_) {}
+          },
+          embeddedAudioList: [],
+          embeddedAudioBytes: 0
+        };
       }
 
       throw new Error(`不支持的文件类型：${file.name}`);
@@ -1870,87 +1937,157 @@
       showStatus('runtime-status', `正在处理 ${runtimeFiles.length} 个文件...`, 'info');
 
       for (const file of runtimeFiles) {
+        let parsed = null;
         try {
-          const parsed = await parseRuntimeLineFile(file);
+          parsed = await parseRuntimeLineFile(file);
           const json = parsed && parsed.line ? parsed.line : parsed;
-          const embeddedAudioList = parsed && Array.isArray(parsed.embeddedAudioList) ? parsed.embeddedAudioList : [];
-          const parsedEmbeddedAudioBytes = Number(parsed?.embeddedAudioBytes || 0);
-          
+
           // 验证 JSON 格式
-          if (!json.meta || !json.meta.lineName) {
+          if (!json?.meta || !json.meta.lineName) {
             throw new Error(`文件 ${file.name} 缺少 meta.lineName 字段`);
           }
-          
+
           if (!Array.isArray(json.stations)) {
             throw new Error(`文件 ${file.name} 缺少 stations 数组`);
           }
-          
+
           const lineName = normalizeRuntimeLineName(json.meta.lineName);
           if (!lineName) {
             throw new Error(`文件 ${file.name} 的 meta.lineName 为空`);
           }
           json.meta.lineName = lineName;
 
-          const payloadBytes = new TextEncoder().encode(JSON.stringify(json)).byteLength;
-          let resp;
+          const config = getConfig();
+          const audioIndex = {};
+          const uploadedAudioList = [];
+          let uploadedAudioBytes = 0;
 
-          // 大 payload：先分片上传音频，再提交精简线路，避免单次请求体过大（被边缘层拦截）
-          if (payloadBytes > 8 * 1024 * 1024 && json?.meta?.cloudAudioFiles && typeof json.meta.cloudAudioFiles === 'object') {
-            const cloudAudioFiles = json.meta.cloudAudioFiles;
-            const shards = splitCloudAudioFilesBySize(cloudAudioFiles, 4 * 1024 * 1024);
-            const uploadId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            const shardKeys = [];
-
-            for (let i = 0; i < shards.length; i++) {
-              const shardResp = await callApi('POST', '/runtime/lines/upload-shard', {
-                lineName,
-                uploadId,
-                index: i,
-                audioFiles: shards[i]
-              });
-              if (!shardResp?.ok || !shardResp?.shardKey) {
-                throw new Error(`音频分片上传失败（${i + 1}/${shards.length}）`);
-              }
-              shardKeys.push(shardResp.shardKey);
+          // 1) MPL 包内音频：逐个解压 → 逐个 PUT 原始二进制
+          //    同一时刻内存里只有「当前一个音频」，不再出现整包 base64 + 全量 JSON 副本。
+          const pendingEntries = Array.isArray(parsed?.audioEntries) ? parsed.audioEntries : [];
+          if (pendingEntries.length > 0) {
+            const zipLib = window.zip;
+            if (!zipLib || typeof zipLib.BlobWriter !== 'function') {
+              throw new Error('缺少 zip.js（vendor/zip.min.js），无法解压 MPL 音频');
             }
+            for (let i = 0; i < pendingEntries.length; i++) {
+              const item = pendingEntries[i];
+              const relPath = normalizeAudioPath(item?.name || '');
+              if (!relPath) continue;
+              const mime = getMimeByExt(relPath);
+              showStatus('runtime-status', `正在上传 ${file.name} 的音频 ${i + 1}/${pendingEntries.length}（已完成 ${formatBytes(uploadedAudioBytes)}）...`, 'info');
 
-            const slimLine = JSON.parse(JSON.stringify(json));
-            if (!slimLine.meta || typeof slimLine.meta !== 'object') slimLine.meta = {};
-            delete slimLine.meta.cloudAudioFiles;
-            slimLine.meta.cloudAudioShardKeys = shardKeys;
-            slimLine.meta.cloudAudioShardCount = shardKeys.length;
-            slimLine.meta.cloudAudioSource = 'embedded';
+              let blob = null;
+              try {
+                blob = await item.entry.getData(new zipLib.BlobWriter(mime));
+              } catch (e) {
+                throw new Error(`解压音频失败（${relPath}）：${e?.message || e}`);
+              }
+              if (!blob || !blob.size) continue;
 
-            resp = await callApi('PUT', '/runtime/lines', slimLine);
-          } else {
-            // 常规上传
-            resp = await callApi('PUT', '/runtime/lines', json);
+              const result = await uploadRuntimeAudioObject(config, lineName, relPath, blob, mime);
+              const size = Number(result.size) || blob.size;
+              audioIndex[relPath] = {
+                key: result.key,
+                hash: result.hash || '',
+                size,
+                contentType: result.contentType || mime
+              };
+              uploadedAudioBytes += size;
+              uploadedAudioList.push({ path: relPath, bytes: size });
+              blob = null;
+            }
           }
 
+          // 2) 兼容旧 JSON：把内嵌的 base64 音频逐个迁移为对象存储
+          //    每处理一个就立即从对象里删除，避免再次 JSON.stringify 时把音频带进内存。
+          const inlineAudio = json?.meta?.cloudAudioFiles;
+          if (inlineAudio && typeof inlineAudio === 'object' && !Array.isArray(inlineAudio)) {
+            const inlinePaths = Object.keys(inlineAudio);
+            for (let i = 0; i < inlinePaths.length; i++) {
+              const relPath = inlinePaths[i];
+              const dataUrl = inlineAudio[relPath];
+              delete inlineAudio[relPath];
+              if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) continue;
+
+              showStatus('runtime-status', `正在迁移内嵌音频 ${i + 1}/${inlinePaths.length}...`, 'info');
+              let blob = null;
+              try {
+                blob = await (await fetch(dataUrl)).blob();
+              } catch (e) {
+                throw new Error(`解析内嵌音频失败（${relPath}）：${e?.message || e}`);
+              }
+              if (!blob || !blob.size) continue;
+              const mime = blob.type || getMimeByExt(relPath);
+              const result = await uploadRuntimeAudioObject(config, lineName, relPath, blob, mime);
+              const size = Number(result.size) || blob.size;
+              audioIndex[relPath] = {
+                key: result.key,
+                hash: result.hash || '',
+                size,
+                contentType: result.contentType || mime
+              };
+              uploadedAudioBytes += size;
+              uploadedAudioList.push({ path: relPath, bytes: size });
+              blob = null;
+            }
+            delete json.meta.cloudAudioFiles;
+          }
+
+          // 3) 线路本体保持精简：只带索引（每条音频约 100~200 字节）
+          //    如果本次包里没有音频，但 JSON 自带索引（例如只改了站点信息再上传），则保留原索引，
+          //    避免把仍然可用的云端音频丢掉；老的分片/base64 引用在未替换时也不动。
+          const audioCount = Object.keys(audioIndex).length;
+          const carriedIndex = normalizeRuntimeAudioIndex(json?.meta?.cloudAudioIndex);
+          const finalIndex = audioCount > 0 ? audioIndex : carriedIndex;
+          const finalCount = finalIndex ? Object.keys(finalIndex).length : 0;
+          const finalBytes = audioCount > 0
+            ? uploadedAudioBytes
+            : (finalIndex
+              ? Object.values(finalIndex).reduce((sum, entry) => sum + (Number(entry.size) || 0), 0)
+              : 0);
+
+          if (finalIndex) {
+            json.meta.cloudAudioIndex = finalIndex;
+            json.meta.cloudAudioCount = finalCount;
+            json.meta.cloudAudioBytes = finalBytes;
+            json.meta.cloudAudioSource = 'objects';
+            json.meta.cloudAudioAvailable = true;
+            json.meta.audioStorage = 'objects';
+            if (audioCount > 0) {
+              // 本次已经用对象替换了旧音频，旧的 base64 / 分片引用必须清掉
+              delete json.meta.cloudAudioFiles;
+              delete json.meta.cloudAudioShardKeys;
+              delete json.meta.cloudAudioShardCount;
+            }
+          } else {
+            delete json.meta.cloudAudioIndex;
+            delete json.meta.cloudAudioCount;
+            delete json.meta.cloudAudioBytes;
+            delete json.meta.cloudAudioAvailable;
+            delete json.meta.audioStorage;
+          }
+
+          const resp = await callApi('PUT', '/runtime/lines', json);
+
           successCount++;
-          const embeddedCount = Number(json?.meta?.cloudAudioCount || embeddedAudioList.length || 0);
-          const embeddedBytes = Number(json?.meta?.cloudAudioBytes || parsedEmbeddedAudioBytes || 0);
-          totalEmbeddedAudio += embeddedCount;
-          totalEmbeddedAudioBytes += embeddedBytes;
+          totalEmbeddedAudio += finalCount;
+          totalEmbeddedAudioBytes += finalBytes;
           const uploadedBytes = Number(resp?.sizeBytes);
           const finalUploadedBytes = Number.isFinite(uploadedBytes) && uploadedBytes >= 0
             ? uploadedBytes
             : new TextEncoder().encode(JSON.stringify(json)).byteLength;
-          if (Number.isFinite(uploadedBytes) && uploadedBytes >= 0) {
-            totalUploadedBytes += uploadedBytes;
-          } else {
-            totalUploadedBytes += new TextEncoder().encode(JSON.stringify(json)).byteLength;
-          }
+          totalUploadedBytes += finalUploadedBytes;
 
           lastRuntimeUploadDetails.push({
             sourceFile: file.name,
             lineName,
-            embeddedCount,
-            embeddedBytes,
+            embeddedCount: finalCount,
+            embeddedBytes: finalBytes,
             uploadedBytes: finalUploadedBytes,
-            audios: embeddedAudioList
+            audios: uploadedAudioList
           });
-          
+
           // 如果只有一个文件，自动填充到预览区域并加载可视化编辑器
           if (runtimeFiles.length === 1) {
             document.getElementById('runtime-line-name').value = lineName;
@@ -1961,6 +2098,10 @@
           failCount++;
           errors.push(`${file.name}: ${e.message}`);
           console.error(`处理文件 ${file.name} 失败:`, e);
+        } finally {
+          try {
+            if (parsed && typeof parsed.close === 'function') await parsed.close();
+          } catch (_) {}
         }
       }
       

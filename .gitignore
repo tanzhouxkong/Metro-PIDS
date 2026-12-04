@@ -6,3 +6,6 @@ release/
 .env.local
 *.log
 node_modules/
+
+# 测试时临时生成的 worker 入口副本
+cloudflare/src/__audio-objects-test-entry__.mjs
